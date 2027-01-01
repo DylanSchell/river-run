@@ -475,6 +475,17 @@ export function start(options = {}) {
         }
       }
     }
+    // Free-standing river rocks (visual overhaul issue #8) share the same
+    // footprint contract as group items: rectangle width x 1 m downstream.
+    for (const rock of plan.rocks || []) {
+      const worldZ = course.group.position.z - rock.distance;
+      if (worldZ < SHIP_WORLD_Z - SHIP_HALF_LENGTH - 0.5 || worldZ > SHIP_WORLD_Z + SHIP_HALF_LENGTH + 0.5) {
+        continue;
+      }
+      if (Math.abs(rock.x - shipX) < rock.width / 2 + SHIP_HALF_WIDTH) {
+        return 'obstacle';
+      }
+    }
     return null;
   }
 
