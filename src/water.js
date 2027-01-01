@@ -5,17 +5,18 @@
  * still returns `{ mesh, update, dispose }` and the mesh is added straight
  * to the scene.
  *
- * Iteration 3 changes, matched against sample-rapids.png:
- *   - The channel shows OBVIOUS S-curves in frame: a visual meander offset
- *     (the plan's bend + a slower swell, amplitude-gained) swings the water
- *     and — identically — the snow banks (course.js rebuilds its inner edges
- *     with the same `centrelineVisualAt`), so water and banks always meet at
- *     the same line. Collision, plan data, and the ship's clamp are
- *     untouched.
+ * Round-3 world overhaul (issues #4 / #9):
+ *   - ONE authoritative centreline: the ribbon is painted around
+ *     `options.centrelineAt` — the course plan's own centreline function,
+ *     the exact line buoys, gates, banks, and prop scatter read (course.js
+ *     exports it as `plan.centrelineAt` / `getCentrelineAt()`). The old
+ *     diverging visual meander (swingGain + swell) is GONE, so the painted
+ *     water, the snow banks, and the gameplay line can never cross at a
+ *     bend. Collision, plan data, and the ship's clamp are untouched.
  *   - The visual channel is WIDER than the collision channel: the painted
  *     ribbon is `visualChannelHalfWidth` (>= plan half-width + 4 m) around
- *     the swung centreline, so it fully contains the clamped collision band
- *     at every distance while reading ~40% of frame width like the sample.
+ *     the authoritative centreline, so it fully contains the clamped
+ *     collision band at every distance.
  *   - Pale cornflower tone, soft longitudinal flow streaks, sparse foam
  *     flecks, and a crisp irregular waterline foam band on both edges.
  *
@@ -168,8 +169,14 @@ export function createWater(THREE, options = {}) {
   group.name = 'stage1-water';
   group.userData.stage = '1';
 
-  // Centreline sampler (the course plan's own, visual only).
-  const planCentrelineAt = typeof options.centrelineAt === 'function' ? options.centrelineAt : null;
+  // --- ONE authoritative centreline ---------------------------------------
+  // The ribbon is painted around the course plan's own centreline function
+  // (options.centrelineAt — the same line course.js places buoys, gates,
+  // banks, and props on). The old diverging visual meander is gone: water,
+  // banks, and gameplay all read this one line, so nothing can cross at a
+  // bend. The standalone fallback below reproduces the plan generator's
+  // centreline math exactly (same constants), so a water instance built
+  // without a plan still paints on the same line the plan would use.
   const bendPhase = 0.9;
   function fallbackCentreAt(distance) {
     const fairStart = 250;
@@ -185,34 +192,12 @@ export function createWater(THREE, options = {}) {
     const offset = fade * (wave * 0.75 + swell * 0.25) * amplitude;
     return Math.max(-6.6, Math.min(6.6, offset));
   }
+  const centrelineAt = typeof options.centrelineAt === 'function'
+    ? options.centrelineAt
+    : fallbackCentreAt;
   function centreAt(distance) {
-    if (planCentrelineAt) {
-      return planCentrelineAt(Math.max(0, distance));
-    }
-    return fallbackCentreAt(distance);
+    return centrelineAt(Math.max(0, distance));
   }
-
-  // --- Visual meander -------------------------------------------------------
-  // The sample's channel swings much wider across the frame than the plan's
-  // bend sway alone shows. The visual waterline is the plan centreline plus
-  // a slower, amplitude-gained swell. course.js builds the snow banks' inner
-  // edges with this SAME function (passed back out via options), so water
-  // and banks always meet at the same line. Collision and the plan are
-  // untouched; the swing only shapes the painted world.
-  const swingGain = options.swingGain ?? 1.6;
-  const swellAmplitude = options.swellAmplitudeMeters ?? 11;
-  const swellWavelength = options.swellWavelengthMeters ?? 175;
-  // The app injects its own visualCentreAt so the ribbon and the banks are
-  // guaranteed to share the exact same line; the fallback below matches it.
-  const visualCentreAt = typeof options.visualCentreAt === 'function'
-    ? options.visualCentreAt
-    : (distance) => {
-        const base = centreAt(distance) * swingGain;
-        const swell = Math.sin((distance / swellWavelength) * Math.PI * 2 + bendPhase * 1.31);
-        const slowSwell = Math.sin((distance / (swellWavelength * 2.6)) * Math.PI * 2 + bendPhase * 0.7);
-        const meander = Math.max(-9, Math.min(9, swell * swellAmplitude + slowSwell * swellAmplitude * 0.38));
-        return base + meander;
-      };
 
   // --- Curved river ribbon ---------------------------------------------------
   // Rebuilt every frame over the visible course window. Station 0 is well
@@ -332,7 +317,7 @@ export function createWater(THREE, options = {}) {
     for (let row = 0; row < stationCount; row += 1) {
       const z = ribbonStartZ - row * stationSpacing;
       const distance = courseScroll - z;
-      const centre = visualCentreAt(distance);
+      const centre = centreAt(distance);
       for (let col = 0; col < COLUMN_COUNT; col += 1) {
         const i = row * COLUMN_COUNT + col;
         positions[i * 3] = centre - visualHalfWidth + (col / (COLUMN_COUNT - 1)) * visualHalfWidth * 2;
@@ -371,8 +356,9 @@ export function createWater(THREE, options = {}) {
 
   return {
     mesh,
-    /** The visual waterline centre at a course distance (banks + wake use it). */
-    visualCentreAt,
+    /** The ONE authoritative centreline the ribbon is painted on — the plan's
+     *  own centrelineAt (banks, buoys, gates, and decor read the same line). */
+    centrelineAt,
     /** The visual channel half-width (meters). */
     visualHalfWidth,
     update(elapsedSeconds, scrollMeters) {

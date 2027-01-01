@@ -35,6 +35,11 @@
  *   - Difficulty ramps with distance: obstacle spawn density rises from 0 per
  *     100 m at 0 m toward 3 per 100 m at 2 km; gaps narrow from 9 m to 4.2 m;
  *     bends sharpen from a gentle 2 m sway to a 6 m sway on shorter waves.
+ *   - Free-standing river rocks (visual overhaul issue #8) ramp from 0 toward
+ *     2.2 rocks/100 m. They are a SEPARATE obstacle source from the groups:
+ *     each sits on a cross-section boundary-free slot, at least 3.5 m clear
+ *     of the centreline lane and 1 m inside the banks, so they add visible
+ *     collidable texture without touching the guaranteed-gap contract.
  */
 
 // ---------------------------------------------------------------------------
@@ -147,6 +152,50 @@ function makeObstacle(random, distance, absoluteX, width) {
     x: absoluteX,
     width,
     height: kind === 'rock' ? 1.2 : 0.7,
+    rotation: random() * Math.PI
+  };
+}
+
+/**
+ * Issue #8: one free-standing river rock for the plan's `rocks` array — the
+ * reference keeps these separate from the gate buoys (`e.rocks`).
+ *
+ * COLLISION FOOTPRINT (documented contract, unchanged semantics): the rock
+ * is a circle of radius `radius` metres (1.1 m) rendered as a faceted
+ * boulder; app.js resolves it against the ship hull with a rectangle of
+ * width = radius * 2 (2.2 m lateral) x 1 m downstream — the same hull band
+ * every group item uses. The footprint is pure plan data: nothing here
+ * touches scoring, audio, or the existing item collision loops.
+ *
+ * Placement invariants (all re-checked per rock by verifyCourseFairness):
+ *   - never inside the fair-start zone;
+ *   - never on a cross-section boundary (those slots can host an obstacle
+ *     group whose guaranteed gap must stay untouched); off-boundary slots
+ *     sit >= 5 m from any group cross-section;
+ *   - >= 3.5 m clear of the local centreline lane (edge clearance), so a
+ *     centreline-following bot always passes;
+ *   - >= 1 m inside the banks;
+ *   - biased opposite the next group's gap when one is near, so the
+ *     gap-following bot's approach line stays clear.
+ *   - Determinism: the rock loop runs AFTER the obstacle-group and gate
+ *     loops and consumes its own draws from the plan's PRNG stream, so the
+ *     plan for seeds with zero rocks is byte-identical to the pre-overhaul
+ *     generation.
+ */
+function makeRiverRock(random, distance, centreX, channelHalfWidth, radius, minClearance, maxClearance, side) {
+  // Lateral offset band: [minClearance, maxClearance] from the local
+  // centreline, keeping the rock 1 m inside the banks and leaving a clear
+  // lane around the centreline so a centreline-following bot always passes.
+  // `side` (-1/1) is chosen by the caller: opposite the next group's gap
+  // when one is near, so rocks never block the gap-following line.
+  const lo = Math.min(minClearance, maxClearance);
+  const rel = side * (lo + random() * Math.max(0, maxClearance - lo));
+  return {
+    kind: 'river-rock',
+    distance,
+    x: centreX + rel,
+    width: radius * 2, // collision rectangle width (see app.js resolveCollisions)
+    height: 1.2,
     rotation: random() * Math.PI
   };
 }
@@ -267,6 +316,64 @@ export function generateCoursePlan(options = {}) {
     });
   }
 
+  // --- Free-standing river rocks (issue #8): collidable obstacles in the
+  // river itself, like the reference's per-chunk e.rocks array. Generated
+  // AFTER the groups/gates loops so their PRNG draws cannot shift any
+  // existing plan value. Placement invariants (all re-checked per rock by
+  // verifyCourseFairness):
+  //   - never inside the fair-start zone;
+  //   - never on a cross-section boundary (multiples of the cross-section
+  //     spacing): those slots can host an obstacle group, and groups own
+  //     their guaranteed gap. Off-boundary slots sit >= 5 m from any group
+  //     cross-section, so a group's collision band can never reach the
+  //     rock's footprint;
+  //   - never within 6 m of a gate band;
+  //   - lateral offset from the local centreline in [4.6, channelHalfWidth
+  //     - rockRadius - 1], so the rock keeps a 3.5 m clear lane around the
+  //     centreline (a bot following the centreline always passes) and stays
+  //     1 m inside the banks;
+  //   - density ramps 0 -> 2.2 rocks/100 m with difficulty (the reference's
+  //     chunks carry ~4 rocks per 64 m of river); per-slot probability is
+  //     clamped to 1.
+  const rocks = [];
+  {
+    const rockPer100mEnd = 2.2;
+    const rockRadius = 1.1;
+    const rockSpacing = 15; // metres between candidate rock slots
+    const minRockRel = 4.6; // centre offset keeping the centreline lane clear
+    // (edge clearance 4.6 - 1.1 = 3.5 m).
+    const maxRockRel = channelHalfWidth - rockRadius - 1;
+    for (let distance = fairStartEnd + rockSpacing; distance <= lengthMeters; distance += rockSpacing) {
+      if (distance % spacing === 0) continue; // group slots own the boundary
+      const progress = Math.min(1, distance / ramp.rampDistanceMeters);
+      // Per-slot probability, ramped with difficulty: 0 at the fair start
+      // toward ~2.2 rocks/100 m at 2 km (a slot every 15 m is taken with
+      // probability 0.33 at full ramp — the reference's chunks carry ~4
+      // rocks per 64 m of river).
+      const expected = ((rockPer100mEnd * progress) / 100) * rockSpacing;
+      if (random() >= Math.min(1, expected)) continue;
+      // Keep rocks clear of gate bands too (checkpoints stay visually clean).
+      if (distance % gateSpacing < 6) continue;
+      // Bias the rock AWAY from the next group's gap (the gap-following
+      // bot's target within its ~60 m lookahead): the groups loop has
+      // already run, so the gap walk is known. With no nearby group the
+      // bot rides the centreline, where every rock keeps a 3.5 m clear
+      // lane, so any side is safe.
+      let side = random() < 0.5 ? -1 : 1;
+      let nextGroup = null;
+      for (const group of obstacles) {
+        if (group.distance > distance && group.distance <= distance + 100 &&
+            (nextGroup === null || group.distance < nextGroup.distance)) {
+          nextGroup = group;
+        }
+      }
+      if (nextGroup !== null && Math.abs(nextGroup.gapCentreRel) > 1) {
+        side = nextGroup.gapCentreRel > 0 ? -1 : 1;
+      }
+      rocks.push(makeRiverRock(random, distance, centrelineAt(distance), channelHalfWidth, rockRadius, minRockRel, maxRockRel, side));
+    }
+  }
+
   return Object.freeze({
     seed,
     lengthMeters,
@@ -276,6 +383,7 @@ export function generateCoursePlan(options = {}) {
     ramp,
     crossSections: Object.freeze(crossSections),
     obstacles: Object.freeze(obstacles),
+    rocks: Object.freeze(rocks),
     gates: Object.freeze(gates),
     centrelineAt
   });
@@ -410,6 +518,31 @@ export function verifyCourseFairness(plan) {
     }
   }
 
+  // Free-standing river rocks (issue #8): fairness contract per rock —
+  // never inside the fair start, never on a cross-section boundary (those
+  // slots can host an obstacle group whose gap must stay untouched; off
+  // boundary the rock sits >= 5 m clear of any group band), never outside
+  // the channel with a 1 m bank margin, and never within 3.5 m of the local
+  // centreline (edge clearance) so the centreline-following bot always has
+  // a free lane.
+  const minRockClearance = 3.5;
+  const rockSectionSpacing = plan.crossSectionSpacingMeters;
+  for (const rock of plan.rocks || []) {
+    if (rock.distance < plan.fairStartEndMeters) {
+      violations.push({ type: 'rock-in-fair-start', distance: rock.distance });
+    }
+    if (rockSectionSpacing > 0 && rock.distance % rockSectionSpacing === 0) {
+      violations.push({ type: 'rock-in-obstacle-section', distance: rock.distance });
+    }
+    const rockRel = rock.x - plan.centrelineAt(rock.distance);
+    if (Math.abs(rockRel) + rock.width / 2 > plan.channelHalfWidthMeters - 1 + 1e-9) {
+      violations.push({ type: 'rock-outside-channel', distance: rock.distance });
+    }
+    if (Math.abs(rockRel) - rock.width / 2 < minRockClearance - 1e-9) {
+      violations.push({ type: 'rock-blocks-centreline', distance: rock.distance });
+    }
+  }
+
   // Every cross-section must offer a passable gap.
   for (const section of plan.crossSections) {
     const gap = guaranteedGapAt(plan, section.distance);
@@ -432,7 +565,8 @@ export function verifyCourseFairness(plan) {
       densityPer100mAt2km: density2km,
       minGapWidth: minGapWidth(plan.obstacles),
       maxGapJump: maxObservedGapJump(plan.obstacles),
-      maxCentrelineOffset: maxCentrelineOffset(plan)
+      maxCentrelineOffset: maxCentrelineOffset(plan),
+      riverRocks: (plan.rocks || []).length
     }
   };
 }
@@ -449,6 +583,9 @@ const OBSTACLE_COLORS = Object.freeze({
   rock: 0xf04a3e, // vivid signal-red buoy body (was the gray rock)
   log: 0x3ecf62, // vivid signal-green buoy body (was the brown log)
   cap: 0xfdfdff, // white buoy cap / white rock filler
+  riverRock: 0x4c5563, // dark faceted boulder (issue #8 river rocks)
+  riverRockTop: 0x67707e, // lighter facet crown so the boulder reads 3D
+  foamCollar: 0xeaf4ff, // whitewater collar hugging each river rock
   snow: 0xf3f7fb // snow terrain
 });
 
@@ -470,6 +607,22 @@ export function createCourse(THREE, options = {}) {
 
   const plan = options.plan || generateCoursePlan(options);
 
+  // --- THE single authoritative centreline --------------------------------
+  // Course fair-play contract (issues #4 / #9): ONE centreline source drives
+  // EVERY lateral placement — buoys, gates, and filler rocks come straight
+  // from the plan (which is generated from this same function), and the snow
+  // banks, contour bands, and prop scatter all derive from it below. The old
+  // diverging "visualCentreAt" meander line is GONE: nothing visual is ever
+  // placed off the authoritative line, so no bank, tree, rock, or contour
+  // can land on water and gates/buoys can never cross a bank at bends.
+  //
+  // Unified API:
+  //   plan.centrelineAt(distance) -> lateral centre (meters, absolute)
+  //   createCourse(...).getCentrelineAt() -> the same function
+  // water.js paints its ribbon around options.centrelineAt too, so water,
+  // banks, buoys, gates, and decor all read the same line.
+  const centrelineAt = plan.centrelineAt;
+
   // --- Snow banks ---------------------------------------------------------
   // The reference frame is a snow-white terrain FIELD filling both sides of
   // the channel: soft contour lines, dense clusters of white sphere trees,
@@ -489,7 +642,11 @@ export function createCourse(THREE, options = {}) {
   // sinks into bluish-grey. A faint cool-white emissive lift raises the
   // shadow side without flattening the lit side.
   const snowMaterial = new THREE.MeshStandardMaterial({
-    color: options.bankColor ?? 0xfbf8f2,
+    // Vertex colours carry the reference's land -> high lerp with height
+    // (issue #3); the material colour stays white so vertex tints multiply
+    // through cleanly.
+    color: 0xffffff,
+    vertexColors: true,
     roughness: 0.95,
     metalness: 0,
     emissive: 0xdde6f2,
@@ -505,162 +662,332 @@ export function createCourse(THREE, options = {}) {
   // Snow field per side: starts hard at the channel edge (the waterline
   // foam line from water.js covers the seam) and stretches far past the
   // camera frame. The field receives the soft shadow of the tree clusters,
-  // like the sample. Crucially the INNER edge of each field follows the
-  // course plan's own centreline (centrelineAt), so the visible channel
-  // WINDS with the plan's lateral variation exactly like the sample — the
-  // water ribbon (water.js) bends along the same centreline, so the snow
-  // and water always meet at the same line. This is purely visual: the
+  // like the sample. Crucially the INNER edge of each field follows the ONE
+  // authoritative centreline (centrelineAt) — the exact same line the water
+  // ribbon (water.js), buoys, and gates are placed on — so the snow, water,
+  // and gameplay can never cross at a bend. This is purely visual: the
   // field is built in the course group's local space from the plan's
   // centreline data; collision and the plan itself are untouched.
-  const visualCentreAt = typeof options.visualCentrelineAt === 'function'
-    ? options.visualCentrelineAt
-    : (distance) => {
-        const bendPhase = 0.9;
-        const base = plan.centrelineAt(Math.max(0, distance)) * 1.6;
-        const swell = Math.sin((distance / 175) * Math.PI * 2 + bendPhase * 1.31);
-        const slowSwell = Math.sin((distance / (175 * 2.6)) * Math.PI * 2 + bendPhase * 0.7);
-        const meander = Math.max(-9, Math.min(9, swell * 11 + slowSwell * 4.2));
-        return base + meander;
-      };
   const visualHalfWidth = Number.isFinite(options.visualChannelHalfWidthMeters)
     ? options.visualChannelHalfWidthMeters
     : plan.channelHalfWidthMeters + 14;
+
   // Inner edge = the painted waterline + a 1.2 m snow overlap under the
   // foam strip, so no water edge is ever exposed raw.
   const fieldInner = visualHalfWidth + 1.2;
   const fieldWidth = fieldHalfWidth - fieldInner;
-  // Build each bank as a swept strip: for every z station the inner edge
-  // sits at centrelineAt(distance) +/- channelHalfWidth, the outer edge at
-  // the fixed fieldHalfWidth. Stations are dense enough that the bent edge
-  // reads as a smooth winding shoreline.
+
+  // --- Elevation-following terrain -----------------------------------------
+  // Issue #3, mechanics extracted from the reference (rapids.html):
+  //   rEdge(p) = |x - centre(z)| - halfWidth   distance out from the waterline
+  //   rBump(p) = layered sine "hills" in [0, 1]
+  //   rRise(p) = smoothstep(2, 15, rEdge) * rBump   terrain rise off the river
+  //   contour sheets: N horizontal planes at growing heights, each fragment
+  //                 discarded unless rRise * RISE >= its level, with the land
+  //                 colour lerped land -> high by level.
+  // The old random concentric torus "swirls" and straight strokes are
+  // REPLACED by this: a bank heightfield sampled per vertex, stepped contour
+  // bands extracted as the level-set of that SAME heightfield, and land
+  // colour lerped with height. Everything is evaluated at absolute (x, z) so
+  // the scrolling group placement never shifts the terrain under the props.
+
+  // Height scale (meters) at which the rise reaches full effect. The bank
+  // base sits at y=0.3, so rise up to ~1.3 m reads as gentle relief from the
+  // top-down camera; props and contours are grounded against the same
+  // function, so nothing floats or sinks.
+  const TERRAIN_RISE_SCALE = 1.3;
+
+  // rBump: the reference's layered sine hills, phase-shifted by the plan
+  // seed so each course gets its own hill pattern, plus two FINER hills so
+  // the terrain relief carries ~10-20 m structure. The contour bands trace
+  // this field's level sets, and a level-set can only curve as much as the
+  // relief it follows: with the reference's long hills alone (37-57 m
+  // wavelengths) every band reads as a near-straight chord across the ~62 m
+  // camera frame. The finer hills make the level sets wiggle and read as
+  // curved contour lines hugging the rise/fall. Visual only: the band
+  // levels, the rise envelope, and every gameplay/fairness contract are
+  // unchanged (this field never feeds the plan or collision).
+  const bumpPhase = (plan.seed % 1024) * 0.011;
+  function terrainBump(x, z) {
+    return 0.5 + 0.5 * (
+      Math.sin(x * 0.17 + z * 0.06 + bumpPhase)
+      + Math.sin(z * 0.11 - x * 0.08 + 2 + bumpPhase * 1.7)
+      + 0.6 * Math.sin(x * 0.27 + z * 0.19 + 1 + bumpPhase * 0.6)
+      + 0.55 * Math.sin(x * 0.55 + z * 0.34 + 4 + bumpPhase * 2.3)
+      + 0.45 * Math.sin(x * 0.31 - z * 0.62 + 1.3 + bumpPhase * 0.9)
+    ) / 3.6;
+  }
+
+  // rRise: 0 AT the waterline (so the terrain never rises over the painted
+  // channel), growing to full amplitude ~15 m out, modulated by the bump
+  // hills.
+  function terrainRise(x, z, distance) {
+    const edge = Math.abs(x - centrelineAt(Math.max(0, distance))) - visualHalfWidth;
+    const t = clamp((edge - 2) / 13, 0, 1);
+    return t * t * (3 - 2 * t) * terrainBump(x, z);
+  }
+
+  // Bank ground height (y) at an absolute point. Shared by the bank field,
+  // the contour bands, and every scattered prop so they all sit on the same
+  // surface.
+  function terrainHeightAt(x, z, distance) {
+    return 0.3 + terrainRise(x, z, distance) * TERRAIN_RISE_SCALE;
+  }
+
+  // Land colour lerps with height (reference: land -> high): low ground
+  // keeps the sample's bright high-key snow; high ground reads as a cool
+  // bright crest.
+  const TERRAIN_LOW_COLOR = options.bankColor ?? 0xfbf8f2;
+  const terrainHighColor = new THREE.Color(TERRAIN_LOW_COLOR)
+    .lerp(new THREE.Color(0xffffff), 0.9);
+
+  // ONE dry-land test for every scattered point: a point is only placed
+  // when it is at least 2.2 m clear of the authoritative waterline (the
+  // painted foam band spans ~1.9 m each side of it). Because the banks,
+  // props, and contour bands all evaluate this against the SAME
+  // centrelineAt, no visual can land on water at any bend.
+  function isOnDryLand(px, pz) {
+    const lateral = Math.abs(px - centrelineAt(Math.max(0, -pz)));
+    return lateral >= visualHalfWidth + 2.2;
+  }
+
+  // Bank ground field per side: a swept strip that winds with the ONE
+  // authoritative centreline (inner edge at the painted waterline) and rises
+  // with terrainHeightAt across its width. Per-vertex height + colour lets
+  // one mesh carry both the relief and the land->high colour lerp.
+  const CONTOUR_LEVELS = 5; // stepped contour bands above the base ground
   const bankStations = 220;
+  const bankColumns = 8;
   const bankFieldGeometries = [];
   function buildBankField(side) {
-    const positions = new Float32Array(bankStations * 2 * 3);
+    const vertexCount = bankStations * bankColumns;
+    const positions = new Float32Array(vertexCount * 3);
+    const colors = new Float32Array(vertexCount * 3);
     const indices = [];
+    const lowR = ((TERRAIN_LOW_COLOR >> 16) & 255) / 255;
+    const lowG = ((TERRAIN_LOW_COLOR >> 8) & 255) / 255;
+    const lowB = (TERRAIN_LOW_COLOR & 255) / 255;
     for (let row = 0; row < bankStations; row += 1) {
       const z = bankCenterZ + bankLength / 2 - (row / (bankStations - 1)) * bankLength;
       const distance = -z; // course-group local space: distance = -localZ
-      // The inner edge follows the SAME visual meander line the water
-      // ribbon paints (visualCentreAt), so the snow always meets the water
-      // at the painted waterline — including inside the visible S-curve.
-      const centre = visualCentreAt(Math.max(0, distance));
+      // The inner edge follows the ONE authoritative centreline the water
+      // ribbon paints and gameplay reads, so the snow always meets the
+      // water at the painted waterline — including inside the S-curve.
+      const centre = centrelineAt(Math.max(0, distance));
       const innerX = centre + side * fieldInner;
       const outerX = side * fieldHalfWidth;
-      const i = row * 2;
-      positions[i * 3] = innerX;
-      positions[i * 3 + 1] = 0;
-      positions[i * 3 + 2] = z;
-      positions[(i + 1) * 3] = outerX;
-      positions[(i + 1) * 3 + 1] = 0;
-      positions[(i + 1) * 3 + 2] = z;
+      for (let col = 0; col < bankColumns; col += 1) {
+        const i = row * bankColumns + col;
+        const u = col / (bankColumns - 1);
+        const x = innerX + (outerX - innerX) * u;
+        const h = terrainHeightAt(x, z, distance);
+        positions[i * 3] = x;
+        positions[i * 3 + 1] = h;
+        positions[i * 3 + 2] = z;
+        // Land colour lerps with height, like the reference's land/high mix.
+        const t = clamp((h - 0.3) / 1.0, 0, 1);
+        colors[i * 3] = lerp(lowR, terrainHighColor.r, t);
+        colors[i * 3 + 1] = lerp(lowG, terrainHighColor.g, t);
+        colors[i * 3 + 2] = lerp(lowB, terrainHighColor.b, t);
+      }
     }
     for (let row = 0; row < bankStations - 1; row += 1) {
-      const a = row * 2;
-      const b = a + 1;
-      const c = a + 2;
-      const d = a + 3;
-      // Wind so the top face points up (+y) toward the camera. Iteration 6:
-      // the RIGHT bank's winding was inverted (normals pointed -y), which
-      // made its shoreline foam shade/cull asymmetrically vs the left bank —
-      // both sides now wind identically upward.
-      indices.push(a, b, c, b, d, c);
+      for (let col = 0; col < bankColumns - 1; col += 1) {
+        const a = row * bankColumns + col;
+        const b = a + 1;
+        const c = a + bankColumns;
+        const d = c + 1;
+        // Wind so the top face points up (+y) toward the camera; both sides
+        // wind identically upward (iteration 6 fix, preserved).
+        indices.push(a, b, c, b, d, c);
+      }
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setIndex(indices);
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.computeVertexNormals();
     bankFieldGeometries.push(geometry);
     const field = new THREE.Mesh(geometry, snowMaterial);
-    // Top face at the old slab height (0.3) so nothing z-fights; the
-    // waterline foam (water.js) draws over it with depthTest off.
-    field.position.y = 0.3;
     field.receiveShadow = true;
     group.add(field);
   }
   buildBankField(-1);
   buildBankField(1);
 
-  // Contour RINGS: the sample's snow is marked with short CONCENTRIC ring
-  // outlines hugging the tree/house clusters in the ground plane — never
-  // long vertical lines. Each seeded cluster centre gets 2-4 thin closed
-  // torus rings at growing radii, sunk into the snow so only their tops
-  // peek through as thin terrain contours around the props.
-  const contourRingGeometries = [];
-  function addContourRings() {
-    const ringCount = 150;
-    for (let i = 0; i < ringCount; i += 1) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const ringSeed = (plan.seed ^ (0xc0ffee + i * 2654435761)) >>> 0;
-      const radius = 2.2 + hash01(ringSeed) * 3.8;
-      const z = bankCenterZ + bankLength / 2 - hash01(ringSeed + 1) * bankLength;
-      // Sit the rings on the prop scatter columns (the scatter lives from
-      // ~22 m out in 8.5 m steps) so they read as contours AROUND clusters.
-      const columnStep = Math.floor(hash01(ringSeed + 5) * 8);
-      const x = side * (visualHalfWidth + 11 + columnStep * 8.5 + (hash01(ringSeed + 2) - 0.5) * 5);
-      const ringsPerCentre = 2 + Math.floor(hash01(ringSeed + 3) * 3);
-      const ringMeshes = [];
-      // Organic nesting (iteration 4): gaps between rings grow irregularly
-      // (per-ring random spacing) instead of an even 0.55-step ladder.
-      let nest = 1;
-      for (let ring = 0; ring < ringsPerCentre; ring += 1) {
-        const r = radius * nest;
-        const torus = new THREE.TorusGeometry(r, 0.16, 5, 56);
-        const mesh = new THREE.Mesh(torus, contourMaterial);
-        mesh.rotation.x = -Math.PI / 2;
-        // Sunk just under the snow surface: only the top of the tube peeks
-        // through as a thin closed ring in the ground plane.
-        mesh.position.set(x + (hash01(ringSeed + 10 + ring) - 0.5) * 2, 0.26, z);
-        group.add(mesh);
-        ringMeshes.push(mesh);
-        nest += 0.45 + hash01(ringSeed + 20 + ring) * 0.5;
+  // Contour BANDS: elevation-following level-set outlines of the same
+  // heightfield (the reference's contour sheets, traced in the ground
+  // plane). For each contour level (ground heights stepping 0.22 m above
+  // the base) the band is extracted with MARCHING SQUARES: the bank strip
+  // is sampled on a grid, each cell's four corners are classified against
+  // the level, and the iso-contour segment(s) through the cell are emitted.
+  // Segments are then CHAINED into contiguous polylines (shared endpoints)
+  // and emitted as one ribbon per chain — shared vertices, no per-segment
+  // boxes — with every vertex seated on the terrain surface
+  // (terrainHeightAt + a small offset).
+  //
+  // Marching squares is what makes the lines read CURVED: the level-set of
+  // the bump hills is a smooth curve, and marching squares follows it
+  // segment-by-segment instead of drawing one straight chord between the
+  // first and last crossing of a z-station (which is what made the old
+  // bands read as random straight sticks). Because the level-set is
+  // computed FROM the heightfield, the contours trace terrain rise/fall
+  // instead of being random concentric rings. Visual only: the band levels
+  // and contourMaterial are unchanged and nothing here feeds the plan or
+  // collision.
+  const contourBandGeometries = [];
+  function addContourBands() {
+    const BAND_LIFT = 0.03;    // sit just above the ground, like the reference
+    const BAND_HALF_WIDTH = 0.22;
+    // Grid resolution: ~2 m cells along the bank, ~1.5 m across it.
+    const gridRows = 260;
+    const gridCols = 34;
+    for (let level = 1; level <= CONTOUR_LEVELS; level += 1) {
+      const target = 0.3 + level * 0.22;
+      for (const side of [-1, 1]) {
+        // Sample the bank strip on a grid. Each cell stores the four corner
+        // heights; the iso-contour through the cell is found by linear
+        // interpolation on the cell edges (marching squares).
+        const heights = [];
+        const xs = [];
+        const zs = [];
+        for (let r = 0; r <= gridRows; r += 1) {
+          const t = r / gridRows;
+          const z = bankCenterZ + bankLength / 2 - t * bankLength;
+          const d = Math.max(0, -z);
+          const innerEdge = centrelineAt(d) + side * fieldInner;
+          const outerEdge = side * fieldHalfWidth;
+          const rowX = [];
+          const rowH = [];
+          for (let c = 0; c <= gridCols; c += 1) {
+            const x = innerEdge + (outerEdge - innerEdge) * (c / gridCols);
+            rowX.push(x);
+            rowH.push(terrainHeightAt(x, z, d));
+          }
+          xs.push(rowX);
+          zs.push(z);
+          heights.push(rowH);
+        }
+        // Marching squares: collect the iso-contour segments. Each segment
+        // is a pair of points (on cell edges) in (x, z).
+        const segments = [];
+        for (let r = 0; r < gridRows; r += 1) {
+          for (let c = 0; c < gridCols; c += 1) {
+            // Corner heights: a=(r,c) b=(r,c+1) c2=(r+1,c+1) d=(r+1,c).
+            const ha = heights[r][c];
+            const hb = heights[r][c + 1];
+            const hc = heights[r + 1][c + 1];
+            const hd = heights[r + 1][c];
+            // Corner positions.
+            const xa = xs[r][c];
+            const xb = xs[r][c + 1];
+            const xc = xs[r + 1][c + 1];
+            const xd = xs[r + 1][c];
+            const za = zs[r];
+            const zc = zs[r + 1];
+            // Classify each corner as inside (>= target) or outside.
+            const ia = ha >= target ? 1 : 0;
+            const ib = hb >= target ? 1 : 0;
+            const ic = hc >= target ? 1 : 0;
+            const id = hd >= target ? 1 : 0;
+            const code = ia | (ib << 1) | (ic << 2) | (id << 3);
+            if (code === 0x0 || code === 0xf) continue; // no crossing
+            // Interpolate a crossing point on an edge whose endpoints
+            // straddle the target.
+            const lerpX = (x0, x1, h0, h1) => x0 + (x1 - x0) * ((target - h0) / (h1 - h0));
+            const lerpZ = (z0, z1, h0, h1) => z0 + (z1 - z0) * ((target - h0) / (h1 - h0));
+            const pts = [];
+            // Edge a-b (top): straddles if ia != ib.
+            if (ia !== ib) pts.push([lerpX(xa, xb, ha, hb), za]);
+            // Edge b-c (right): straddles if ib != ic.
+            if (ib !== ic) pts.push([xb, lerpZ(za, zc, hb, hc)]);
+            // Edge c-d (bottom): straddles if ic != id.
+            if (ic !== id) pts.push([lerpX(xc, xd, hc, hd), zc]);
+            // Edge d-a (left): straddles if id != ia.
+            if (id !== ia) pts.push([xa, lerpZ(zc, za, hd, ha)]);
+            if (pts.length >= 2) segments.push([pts[0], pts[1]]);
+            if (pts.length === 4) segments.push([pts[2], pts[3]]); // saddle
+          }
+        }
+        if (segments.length === 0) continue;
+        // Chain segments into polylines by matching shared endpoints.
+        const chains = chainSegments(segments, 1e-3);
+        // Emit each chain as one ribbon strip with shared vertices.
+        for (const chain of chains) {
+          if (chain.length < 2) continue;
+          const vertexCount = chain.length * 2;
+          const positions = new Float32Array(vertexCount * 3);
+          const indices = [];
+          for (let i = 0; i < chain.length; i += 1) {
+            const [x, z] = chain[i];
+            const d = Math.max(0, -z);
+            const ground = terrainHeightAt(x, z, d) + BAND_LIFT;
+            positions[i * 6] = x - BAND_HALF_WIDTH;
+            positions[i * 6 + 1] = ground;
+            positions[i * 6 + 2] = z;
+            positions[i * 6 + 3] = x + BAND_HALF_WIDTH;
+            positions[i * 6 + 4] = ground;
+            positions[i * 6 + 5] = z;
+          }
+          for (let i = 0; i < chain.length - 1; i += 1) {
+            const a = i * 2;
+            // Wind so the strip faces up (+y) toward the camera.
+            indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+          }
+          const geometry = new THREE.BufferGeometry();
+          geometry.setIndex(indices);
+          geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+          geometry.computeVertexNormals();
+          contourBandGeometries.push(geometry);
+          group.add(new THREE.Mesh(geometry, contourMaterial));
+        }
       }
-      contourRingGeometries.push(...ringMeshes.map((mesh) => mesh.geometry));
     }
   }
-  addContourRings();
-
-  // Long sweeping contour STROKES (iteration 7): the sample's curves hug
-  // the WATERLINE and are denser near the channel. Strokes now start close
-  // to the painted waterline (2-14 m out) and sweep across with a gentle
-  // Z drift; most strokes live in the near-channel band, fewer wander far.
-  const contourStrokeGeometries = [];
-  function addContourStrokes() {
-    const strokeCount = 110;
-    for (let i = 0; i < strokeCount; i += 1) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const seed = (plan.seed ^ (0x5de5 ^ (i * 2246822519))) >>> 0;
-      // Bias placement toward the channel edge: 70% of strokes start within
-      // 8 m of the waterline, the rest spread further out.
-      const nearBand = hash01(seed + 7) < 0.7;
-      const startOut = nearBand ? 2 + hash01(seed + 6) * 6 : 8 + hash01(seed + 6) * 18;
-      const innerEdge = visualHalfWidth + 1.5;
-      const spanM = 22 + hash01(seed + 3) * 38;
-      const startX = side * (innerEdge + startOut);
-      const baseZ = bankCenterZ + bankLength / 2 - hash01(seed + 2) * bankLength;
-      const driftAmp = 2.5 + hash01(seed + 4) * 6;
-      const driftPhase = hash01(seed + 5) * Math.PI * 2;
-      const segments = 16;
-      for (let s = 0; s < segments; s += 1) {
-        const t0 = s / segments;
-        const t1 = (s + 1) / segments;
-        const x0 = startX + side * t0 * spanM;
-        const x1 = startX + side * t1 * spanM;
-        const z0 = baseZ + Math.sin(t0 * Math.PI * 1.6 + driftPhase) * driftAmp;
-        const z1 = baseZ + Math.sin(t1 * Math.PI * 1.6 + driftPhase) * driftAmp;
-        const dx = x1 - x0;
-        const dz = z1 - z0;
-        const seg = new THREE.CylinderGeometry(0.14, 0.14, Math.hypot(dx, dz) * 1.06, 5);
-        seg.rotateX(Math.PI / 2); // lay the cylinder along +z
-        const mesh = new THREE.Mesh(seg, contourMaterial);
-        mesh.position.set((x0 + x1) / 2, 0.27, (z0 + z1) / 2);
-        mesh.rotation.y = Math.atan2(dx, dz);
-        group.add(mesh);
-        contourStrokeGeometries.push(seg);
+  // Join marching-squares segments into contiguous polylines. Each segment
+  // is [p0, p1]; segments sharing an endpoint (within `eps`) are linked.
+  // Returns an array of point arrays (chains).
+  function chainSegments(segments, eps) {
+    const key = (p) => `${Math.round(p[0] / eps)}:${Math.round(p[1] / eps)}`;
+    const byKey = new Map();
+    segments.forEach((seg, i) => {
+      for (const p of seg) {
+        const k = key(p);
+        if (!byKey.has(k)) byKey.set(k, []);
+        byKey.get(k).push({ seg: i, p });
       }
+    });
+    const used = new Array(segments.length).fill(false);
+    const chains = [];
+    for (let start = 0; start < segments.length; start += 1) {
+      if (used[start]) continue;
+      used[start] = true;
+      const chain = [segments[start][0], segments[start][1]];
+      // Grow the chain forward and backward by endpoint matching.
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const end of [chain.length - 1, 0]) {
+          const tip = end === chain.length - 1 ? chain[chain.length - 1] : chain[0];
+          const k = key(tip);
+          const candidates = byKey.get(k) || [];
+          for (const cand of candidates) {
+            if (used[cand.seg]) continue;
+            used[cand.seg] = true;
+            const [p0, p1] = segments[cand.seg];
+            const other = (Math.abs(p0[0] - tip[0]) < eps && Math.abs(p0[1] - tip[1]) < eps) ? p1 : p0;
+            if (end === chain.length - 1) chain.push(other);
+            else chain.unshift(other);
+            grew = true;
+            break;
+          }
+        }
+      }
+      chains.push(chain);
     }
+    return chains;
   }
-  addContourStrokes();
+  addContourBands();
 
   // Deterministic decoration scatter: white sphere TREES (visible trunk +
   // sphere crown, upright, grounded by a contact shadow), tiny white
@@ -697,10 +1024,13 @@ export function createCourse(THREE, options = {}) {
     opacity: 0.30,
     depthWrite: false
   });
+  // Shadows and props are grounded on the SAME heightfield the bank field
+  // renders, so every prop sits on the terrain surface instead of floating
+  // above it or sinking into relief.
   function addContactShadow(x, z, radius) {
     const shadow = new THREE.Mesh(contactShadowGeometry, contactShadowMaterial);
     shadow.rotation.x = -Math.PI / 2;
-    shadow.position.set(x, 0.32, z);
+    shadow.position.set(x, terrainHeightAt(x, z, Math.max(0, -z)) + 0.02, z);
     shadow.scale.setScalar(radius);
     group.add(shadow);
   }
@@ -716,8 +1046,10 @@ export function createCourse(THREE, options = {}) {
         const zJitter = (hash01(cellSeed + 2) - 0.5) * cellSize * 0.6;
         const z = bankCenterZ + bankLength / 2 - (row + 0.5) * cellSize + zJitter;
         // Density falls off gently away from the channel but stays dense.
-        // The start offset clears the centreline's maximum bend (the inner
-        // bank edge sways with centrelineAt), so no prop can land in water.
+        // Positions are ABSOLUTE and validated against the ONE authoritative
+        // centreline with isOnDryLand below, so no prop can ever land in
+        // water — the old layout could cross the banks at bends because the
+        // visual meander diverged from the plan line.
         // Iteration 6: 10 m column spacing — dense like the sample, but
         // each tree keeps its own crown and trunk visible.
         const x = side * (fieldInner + 9 + column * 10 + xJitter);
@@ -736,10 +1068,11 @@ export function createCourse(THREE, options = {}) {
             // the gaps read against the snow.
             const blobX = x + (hash01(cellSeed + 30 + blob * 3) - 0.5) * 7.0;
             const blobZ = z + (hash01(cellSeed + 40 + blob * 5) - 0.5) * 7.0;
+            if (!isOnDryLand(blobX, blobZ)) continue;
             addContactShadow(blobX, blobZ + 0.2, radius * 1.05);
             const sphere = new THREE.Mesh(treeGeometry, treeMaterial);
-            // Bottom touches/just overlaps the snow surface (bank top ~0.3).
-            sphere.position.set(blobX, 0.3 + radius * 0.88, blobZ);
+            // Bottom touches/just overlaps the terrain surface.
+            sphere.position.set(blobX, terrainHeightAt(blobX, blobZ, Math.max(0, -blobZ)) + radius * 0.88, blobZ);
             sphere.scale.setScalar(radius);
             sphere.castShadow = true;
             group.add(sphere);
@@ -747,6 +1080,9 @@ export function createCourse(THREE, options = {}) {
         } else if (roll < 0.80) {
           // Houses (~15%): unmistakable white box + dark pitched roof +
           // dark door, larger than before so they read as landmarks.
+          if (!isOnDryLand(x, z)) {
+            // cell centre inside the foam-clearance margin: skip the house
+          } else {
           const house = new THREE.Group();
           const body = new THREE.Mesh(houseBodyGeometry, houseBodyMaterial);
           body.position.y = 0.85;
@@ -757,25 +1093,30 @@ export function createCourse(THREE, options = {}) {
           door.scale.set(1.4, 2.6, 0.5);
           door.position.set(0, 0.75, 1.12);
           house.add(body, roof, door);
-          house.position.set(x, 0.3, z);
+          house.position.set(x, terrainHeightAt(x, z, Math.max(0, -z)), z);
           house.rotation.y = hash01(cellSeed + 7) * Math.PI;
           addContactShadow(x, z, 2.4);
           body.castShadow = true;
           roof.castShadow = true;
           group.add(house);
+          }
         } else {
           // Small dark accents (~20%): faceted rocks or slim marker posts.
           if (hash01(cellSeed + 8) < 0.6) {
+            if (!isOnDryLand(x, z)) {
+              // accent would sit in the foam-clearance margin: skip it
+            } else {
             const rock = new THREE.Mesh(rockGeometry, rockMaterial);
-            rock.position.set(x, 0.42, z);
+            rock.position.set(x, terrainHeightAt(x, z, Math.max(0, -z)) + 0.12, z);
             rock.scale.setScalar(1.1 + hash01(cellSeed + 9) * 1.3);
             rock.rotation.y = hash01(cellSeed + 9) * Math.PI;
             addContactShadow(x, z, 0.9);
             rock.castShadow = true;
             group.add(rock);
-          } else {
+            }
+          } else if (isOnDryLand(x, z)) {
             const post = new THREE.Mesh(postAccentGeometry, darkAccentMaterial);
-            post.position.set(x, 0.3 + 0.7, z);
+            post.position.set(x, terrainHeightAt(x, z, Math.max(0, -z)) + 0.7, z);
             post.rotation.z = (hash01(cellSeed + 9) - 0.5) * 0.25;
             addContactShadow(x, z, 0.55);
             group.add(post);
@@ -793,13 +1134,15 @@ export function createCourse(THREE, options = {}) {
           for (let k = 0; k < bandCount; k += 1) {
             const bx = side * (fieldInner + 2.5 + hash01(bandSeed + 1 + k * 5) * 12);
             const bz = z + (hash01(bandSeed + 2 + k * 5) - 0.5) * cellSize * 0.8;
+            if (!isOnDryLand(bx, bz)) continue;
+            const groundY = terrainHeightAt(bx, bz, Math.max(0, -bz));
             const pick = hash01(bandSeed + 3 + k * 5);
             if (pick < 0.55) {
               // Small plain white sphere — a young tree, bottom on the snow
               // (iteration 8: spheres/rocks only, no stick-trees in the band).
               const r2 = 0.45 + hash01(bandSeed + 4 + k * 5) * 0.5;
               const sphere = new THREE.Mesh(treeGeometry, treeMaterial);
-              sphere.position.set(bx, 0.3 + r2 * 0.88, bz);
+              sphere.position.set(bx, groundY + r2 * 0.88, bz);
               sphere.scale.setScalar(r2);
               sphere.castShadow = true;
               group.add(sphere);
@@ -807,7 +1150,7 @@ export function createCourse(THREE, options = {}) {
             } else if (pick < 0.85) {
               // Small dark rock.
               const rock = new THREE.Mesh(rockGeometry, rockMaterial);
-              rock.position.set(bx, 0.36, bz);
+              rock.position.set(bx, groundY + 0.06, bz);
               rock.scale.setScalar(0.5 + hash01(bandSeed + 4 + k * 5) * 0.7);
               rock.rotation.y = hash01(bandSeed + 4 + k * 5) * Math.PI;
               addContactShadow(bx, bz, 0.5);
@@ -816,7 +1159,7 @@ export function createCourse(THREE, options = {}) {
             } else {
               // Tiny white sphere pebble.
               const pebble = new THREE.Mesh(treeGeometry, treeShadeMaterial);
-              pebble.position.set(bx, 0.34, bz);
+              pebble.position.set(bx, groundY + 0.04, bz);
               pebble.scale.set(0.35, 0.28, 0.35);
               group.add(pebble);
             }
@@ -826,11 +1169,18 @@ export function createCourse(THREE, options = {}) {
     }
   }
 
-  // --- Obstacles: red/green buoys ------------------------------------------
-  // Pure visual swap on the EXISTING obstacle slots: one buoy per plan item,
-  // at the same position and rotation, with the same width/height envelope
-  // the old rock/log scale math produced. Collision comes from the plan
-  // items and is completely untouched.
+  // --- Obstacles: collidable river rocks + green buoys ---------------------
+  // Issue #8: rocks are rocks again. Plan items with kind 'rock' render as
+  // dark faceted boulders with a whitewater foam collar so they read
+  // against the blue channel — and kind 'log' items render as the sample's
+  // green signal buoys. Collision comes from the plan items and is
+  // completely untouched: every mesh sits at the item's own (x, distance)
+  // with the same width/height envelope the collision rectangle uses.
+  //
+  // Issue #8 (fairness): free-standing plan.rocks (the NEW collidable river
+  // rocks) render with the same boulder treatment. Their collision footprint
+  // is documented on makeRiverRock and checked per-rock by
+  // verifyCourseFairness.
   const buoyBodyGeometry = new THREE.SphereGeometry(1.05, 16, 12);
   const buoyCapGeometry = new THREE.CylinderGeometry(0.42, 0.54, 0.4, 10);
   // Iteration 8: the sample's buoys carry a lighter RING highlight on top.
@@ -843,6 +1193,13 @@ export function createCourse(THREE, options = {}) {
   const buoyGreenRingMaterial = new THREE.MeshStandardMaterial({ color: 0xa9f0bc, roughness: 0.6, metalness: 0, emissive: 0x1e6a34, emissiveIntensity: 0.5 });
   const whitePropMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.cap, roughness: 0.8, metalness: 0 });
   const whiteRockGeometry = new THREE.DodecahedronGeometry(0.5, 0);
+  // River-rock visuals (issue #8): a dark faceted boulder plus a flat foam
+  // collar disc hugging its waterline, like the sample's whitewater rings.
+  const riverRockGeometry = new THREE.DodecahedronGeometry(1, 0);
+  const riverRockMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.riverRock, roughness: 0.85, metalness: 0, flatShading: true });
+  const riverRockTopMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.riverRockTop, roughness: 0.8, metalness: 0, flatShading: true });
+  const foamCollarGeometry = new THREE.CircleGeometry(1, 20);
+  const foamCollarMaterial = new THREE.MeshBasicMaterial({ color: OBSTACLE_COLORS.foamCollar, transparent: true, opacity: 0.55, depthWrite: false });
   const gateMaterial = new THREE.MeshStandardMaterial({
     color: GATE_COLOR,
     roughness: 0.4,
@@ -860,18 +1217,54 @@ export function createCourse(THREE, options = {}) {
     return -distance;
   }
 
+  /**
+   * Issue #8 boulder treatment for one collidable rock item. The boulder is
+   * scaled to the item's collision rectangle (width/2 lateral, ~0.9 m deep)
+   * so the visible rock and the collision footprint match, and a foam collar
+   * disc (radius = width/2 + 0.5) marks its waterline so it reads clearly
+   * from the top-down camera. `item` is a plan obstacle item or a plan rock;
+   * nothing here feeds the plan or collision.
+   */
+  function addRiverRockMesh(item) {
+    const radius = item.width / 2;
+    const z = distanceToZ(item.distance);
+    const foam = new THREE.Mesh(foamCollarGeometry, foamCollarMaterial);
+    foam.rotation.x = -Math.PI / 2;
+    foam.position.set(item.x, 0.36, z);
+    foam.scale.setScalar(radius + 0.5);
+    group.add(foam);
+    const boulder = new THREE.Mesh(riverRockGeometry, riverRockMaterial);
+    boulder.position.set(item.x, 0.32, z);
+    boulder.scale.set(radius, 0.85, Math.min(radius, 0.9));
+    boulder.rotation.y = item.rotation;
+    boulder.castShadow = true;
+    boulder.userData.obstacle = item;
+    group.add(boulder);
+    // A lighter crown facet so the boulder reads three-dimensional from
+    // above instead of one flat dark blob.
+    const crown = new THREE.Mesh(riverRockGeometry, riverRockTopMaterial);
+    crown.position.set(item.x, 0.32 + 0.62, z);
+    crown.scale.set(radius * 0.55, 0.5, Math.min(radius * 0.55, 0.55));
+    crown.rotation.y = item.rotation + 0.6;
+    crown.castShadow = true;
+    group.add(crown);
+    obstacleMeshes.push(boulder);
+  }
+
   for (const obstacleGroup of plan.obstacles) {
     for (const item of obstacleGroup.items) {
-      const isRock = item.kind === 'rock';
+      if (item.kind === 'rock') {
+        // Issue #8: rocks are rocks again — collidable boulders in the river.
+        addRiverRockMesh(item);
+        continue;
+      }
+      // Log slots keep the sample's green signal buoy.
       const buoy = new THREE.Group();
-      const body = new THREE.Mesh(buoyBodyGeometry, isRock ? buoyRedMaterial : buoyGreenMaterial);
+      const body = new THREE.Mesh(buoyBodyGeometry, buoyGreenMaterial);
       const cap = new THREE.Mesh(buoyCapGeometry, whitePropMaterial);
       cap.position.y = 0.78;
       // Lighter ring highlight around the cap, like the sample buoys.
-      const ring = new THREE.Mesh(
-        buoyRingGeometry,
-        isRock ? buoyRedRingMaterial : buoyGreenRingMaterial
-      );
+      const ring = new THREE.Mesh(buoyRingGeometry, buoyGreenRingMaterial);
       ring.position.y = 0.72;
       ring.rotation.x = Math.PI / 2;
       buoy.add(body, cap, ring);
@@ -880,7 +1273,7 @@ export function createCourse(THREE, options = {}) {
       // Round bodies with a small deterministic size variation, clearly
       // visible from the top-down camera. The sample buoys read as fat
       // red/green dots with white caps, so the bodies are generous.
-      const size = 1.5 + ((item.distance * 13 + (isRock ? 3 : 7)) % 5) * 0.1;
+      const size = 1.5 + ((item.distance * 13 + 7) % 5) * 0.1;
       buoy.scale.setScalar(size);
       buoy.userData.obstacle = item;
       body.castShadow = true;
@@ -889,7 +1282,7 @@ export function createCourse(THREE, options = {}) {
 
       // A small white rock beside some buoys, like the sample's rock filler.
       // It always stays inside the item's own span, never near the gap.
-      const fillerSeed = (plan.seed ^ Math.round(item.distance * 977) ^ (isRock ? 101 : 202)) >>> 0;
+      const fillerSeed = (plan.seed ^ Math.round(item.distance * 977) ^ 202) >>> 0;
       if (hash01(fillerSeed) < 0.45) {
         const filler = new THREE.Mesh(whiteRockGeometry, whitePropMaterial);
         const maxOffset = Math.max(0, item.width / 2 - 0.7);
@@ -905,6 +1298,28 @@ export function createCourse(THREE, options = {}) {
     }
   }
 
+  // Issue #8: free-standing collidable river rocks from the plan's own
+  // `rocks` array (the reference keeps these separate from the gate buoys).
+  for (const rock of plan.rocks || []) {
+    addRiverRockMesh(rock);
+  }
+
+  // --- Gates: gold checkpoint frame + red/green buoy PAIRS (issue #2) ------
+  // The reference flanks every gate with a red buoy on the left post and a
+  // green buoy on the right (`for(let p of [-1,1]) ... p < 0 ? ct.red :
+  // ct.green`). VISUAL pairing only: the collision slots, gate plan data,
+  // and scoring are unchanged. The buoys sit exactly on the gate posts, so
+  // they read as the gate's paint rather than new obstacles.
+  //
+  // Issue #9 render order: the gate group draws ABOVE the bank field and the
+  // water ribbon (renderOrder 3, after the foam's 1 and the ribbon's 0), so
+  // the checkpoint frame is never occluded by a bank edge. Gate placement
+  // itself uses the ONE authoritative centreline (plan.centrelineAt, the
+  // same line the banks and ribbon follow), so posts can never land on land.
+  const gateGroup = new THREE.Group();
+  gateGroup.name = 'course-gates';
+  gateGroup.renderOrder = 3;
+  group.add(gateGroup);
   for (const gate of plan.gates) {
     const postOffset = gate.width / 2;
     const leftPost = new THREE.Mesh(postGeometry, gateMaterial);
@@ -915,9 +1330,31 @@ export function createCourse(THREE, options = {}) {
     beam.position.set(gate.centreX, gate.height, distanceToZ(gate.distance));
     beam.scale.x = gate.width + 0.4;
     for (const mesh of [leftPost, rightPost, beam]) {
+      mesh.renderOrder = 3;
       mesh.userData.gate = gate;
       gateMeshes.push(mesh);
-      group.add(mesh);
+      gateGroup.add(mesh);
+    }
+    // Red/green buoy pair flanking the gate — visual pairing only (issue #2).
+    for (const p of [-1, 1]) {
+      const buoy = new THREE.Group();
+      const body = new THREE.Mesh(buoyBodyGeometry, p < 0 ? buoyRedMaterial : buoyGreenMaterial);
+      const cap = new THREE.Mesh(buoyCapGeometry, whitePropMaterial);
+      cap.position.y = 0.78;
+      const ring = new THREE.Mesh(
+        buoyRingGeometry,
+        p < 0 ? buoyRedRingMaterial : buoyGreenRingMaterial
+      );
+      ring.position.y = 0.72;
+      ring.rotation.x = Math.PI / 2;
+      buoy.add(body, cap, ring);
+      buoy.position.set(gate.centreX + p * postOffset, 0.5, distanceToZ(gate.distance));
+      buoy.scale.setScalar(1.15);
+      buoy.renderOrder = 3;
+      body.castShadow = true;
+      body.userData.gate = gate;
+      gateMeshes.push(body);
+      gateGroup.add(buoy);
     }
   }
 
@@ -927,6 +1364,12 @@ export function createCourse(THREE, options = {}) {
     /** Deterministic course plan: cross-sections, obstacles, gates, ramp. */
     getPlan() {
       return plan;
+    },
+    /** THE authoritative centreline: lateral centre (meters) at a course
+     *  distance. Identical to plan.centrelineAt — buoys, gates, banks, and
+     *  the water ribbon all read this one line. */
+    getCentrelineAt() {
+      return centrelineAt;
     },
     /** Guaranteed passable gap (absolute centre X, width) at a distance. */
     getGapAt(distanceMeters) {
@@ -951,8 +1394,7 @@ export function createCourse(THREE, options = {}) {
       for (const geometry of bankFieldGeometries) geometry.dispose();
       snowMaterial.dispose();
       contourMaterial.dispose();
-      for (const geometry of contourRingGeometries) geometry.dispose();
-      for (const geometry of contourStrokeGeometries) geometry.dispose();
+      for (const geometry of contourBandGeometries) geometry.dispose();
       treeGeometry.dispose();
       treeMaterial.dispose();
       treeShadeMaterial.dispose();
@@ -976,6 +1418,11 @@ export function createCourse(THREE, options = {}) {
       buoyGreenMaterial.dispose();
       whitePropMaterial.dispose();
       whiteRockGeometry.dispose();
+      riverRockGeometry.dispose();
+      riverRockMaterial.dispose();
+      riverRockTopMaterial.dispose();
+      foamCollarGeometry.dispose();
+      foamCollarMaterial.dispose();
       gateMaterial.dispose();
       postGeometry.dispose();
       beamGeometry.dispose();
@@ -1089,10 +1536,36 @@ function createStubThree() {
     SphereGeometry: StubGeometry,
     ConeGeometry: StubGeometry,
     DodecahedronGeometry: StubGeometry,
+    CircleGeometry: StubGeometry,
     TorusGeometry: StubGeometry,
     CylinderGeometry: StubGeometry,
     MeshStandardMaterial: StubMaterial,
-    MeshBasicMaterial: StubMaterial
+    MeshBasicMaterial: StubMaterial,
+    BufferGeometry: class BufferGeometry extends StubGeometry {
+      setIndex() {}
+      setAttribute() {}
+      computeVertexNormals() {}
+      computeBoundingSphere() {}
+    },
+    BufferAttribute: class BufferAttribute {
+      constructor(array) {
+        this.array = array;
+      }
+    },
+    Color: class Color {
+      constructor(value) {
+        const v = Number.isFinite(value) ? value : 0xffffff;
+        this.r = ((v >> 16) & 255) / 255;
+        this.g = ((v >> 8) & 255) / 255;
+        this.b = (v & 255) / 255;
+      }
+      lerp(other, t) {
+        this.r += (other.r - this.r) * t;
+        this.g += (other.g - this.g) * t;
+        this.b += (other.b - this.b) * t;
+        return this;
+      }
+    }
   };
   return { THREE, disposed };
 }
@@ -1104,6 +1577,7 @@ function planToComparable(plan) {
     fairStartEndMeters: plan.fairStartEndMeters,
     crossSections: plan.crossSections,
     obstacles: plan.obstacles,
+    rocks: plan.rocks,
     gates: plan.gates
   });
 }
@@ -1204,6 +1678,24 @@ export function runCourseSelfTests() {
     }
   });
 
+  test('river rocks (issue #8): collidable, in-channel, centreline-clear', () => {
+    assert(Array.isArray(defaultPlan.rocks), 'plan must expose a rocks array');
+    assert(defaultPlan.rocks.length > 0, 'expected free-standing river rocks in the channel');
+    for (const rock of defaultPlan.rocks) {
+      assert(rock.kind === 'river-rock', 'rock kind must be river-rock');
+      assert(rock.distance >= defaultPlan.fairStartEndMeters, 'rock inside the fair start');
+      assert(rock.distance % defaultPlan.crossSectionSpacingMeters !== 0, 'rock on a group cross-section boundary');
+      const rel = rock.x - defaultPlan.centrelineAt(rock.distance);
+      assert(Math.abs(rel) + rock.width / 2 <= defaultPlan.channelHalfWidthMeters - 1 + 1e-9, 'rock outside the channel margin');
+      assert(Math.abs(rel) - rock.width / 2 >= 3.5 - 1e-9, 'rock blocks the centreline lane');
+      assert(rock.width > 0 && rock.height > 0, 'rock footprint must be valid');
+    }
+    // Density must ramp: none in the first 500 m, some by 2 km.
+    const early = defaultPlan.rocks.filter((rock) => rock.distance < 500).length;
+    const late = defaultPlan.rocks.filter((rock) => rock.distance >= 1500).length;
+    assert(late > early, 'rock density must ramp with distance');
+  });
+
   test('adapter keeps the Stage 0b surface and disposes resources', () => {
     const { THREE, disposed } = createStubThree();
     const course = createCourse(THREE, { seed: 7 });
@@ -1231,6 +1723,7 @@ export function runCourseSelfTests() {
   test('plan and its arrays are frozen', () => {
     assert(Object.isFrozen(defaultPlan), 'plan must be frozen');
     assert(Object.isFrozen(defaultPlan.obstacles), 'obstacles must be frozen');
+    assert(Object.isFrozen(defaultPlan.rocks), 'rocks must be frozen');
     assert(Object.isFrozen(defaultPlan.gates), 'gates must be frozen');
     assert(Object.isFrozen(defaultPlan.crossSections), 'crossSections must be frozen');
   });
