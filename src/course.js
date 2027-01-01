@@ -477,8 +477,8 @@ export function createCourse(THREE, options = {}) {
     roughness: 0.95,
     metalness: 0
   });
-  const shelfMaterial = new THREE.MeshStandardMaterial({ color: 0xe3edf7, roughness: 0.95, metalness: 0 });
-  const contourMaterial = new THREE.MeshStandardMaterial({ color: 0xd6e4f1, roughness: 0.9, metalness: 0 });
+  const shelfMaterial = new THREE.MeshStandardMaterial({ color: 0xeef5fb, roughness: 0.95, metalness: 0 });
+  const contourMaterial = new THREE.MeshStandardMaterial({ color: 0xe0ebf5, roughness: 0.9, metalness: 0 });
 
   const bankGeometry = new THREE.BoxGeometry(10, 0.5, bankLength);
   const leftBank = new THREE.Mesh(bankGeometry, snowMaterial);
@@ -494,6 +494,26 @@ export function createCourse(THREE, options = {}) {
     const shelf = new THREE.Mesh(shelfGeometry, shelfMaterial);
     shelf.position.set(side * (plan.channelHalfWidthMeters + 1.3), 0.15, bankCenterZ);
     group.add(shelf);
+  }
+
+  // Pale foam edge hugging the waterline: covers the strip between the
+  // water's shallow color and the snow shelf so no saturated blue band can
+  // appear where the channel meets the bank. Purely visual (transparent
+  // quads above the water surface at y = 0.08); foam-strip behavior in
+  // water.js is untouched.
+  const foamEdgeGeometry = new THREE.PlaneGeometry(3.4, bankLength);
+  const foamEdgeMaterial = new THREE.MeshBasicMaterial({
+    color: 0xf2faff,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false
+  });
+  for (const side of [-1, 1]) {
+    const foamEdge = new THREE.Mesh(foamEdgeGeometry, foamEdgeMaterial);
+    foamEdge.rotation.x = -Math.PI / 2;
+    foamEdge.position.set(side * (plan.channelHalfWidthMeters + 1.35), 0.08, bankCenterZ);
+    foamEdge.renderOrder = 2;
+    group.add(foamEdge);
   }
 
   // Soft contour bands: long thin lighter strips laid on the bank top like
@@ -522,11 +542,11 @@ export function createCourse(THREE, options = {}) {
   const roofMaterial = new THREE.MeshStandardMaterial({ color: 0xaebfd1, roughness: 0.8, metalness: 0 });
 
   for (const side of [-1, 1]) {
-    for (let z = decorZMax; z > decorZMin; z -= 13) {
+    for (let z = decorZMax; z > decorZMin; z -= 10) {
       const jitterZ = z - decorRandom() * 9;
       // White sphere tree clusters: 2-4 blobs huddled together, sunk slightly
       // into the snow so they read as soft mounds/bushes like the sample.
-      if (decorRandom() < 0.85) {
+      if (decorRandom() < 0.95) {
         const clusterX = side * (plan.channelHalfWidthMeters + 5.5 + decorRandom() * 8.5);
         const blobs = 2 + Math.floor(decorRandom() * 3);
         for (let blob = 0; blob < blobs; blob += 1) {
@@ -672,6 +692,8 @@ export function createCourse(THREE, options = {}) {
     dispose() {
       bankGeometry.dispose();
       shelfGeometry.dispose();
+      foamEdgeGeometry.dispose();
+      foamEdgeMaterial.dispose();
       contourGeometry.dispose();
       snowMaterial.dispose();
       shelfMaterial.dispose();
@@ -798,11 +820,13 @@ function createStubThree() {
       }
     },
     BoxGeometry: StubGeometry,
+    PlaneGeometry: StubGeometry,
     SphereGeometry: StubGeometry,
     ConeGeometry: StubGeometry,
     DodecahedronGeometry: StubGeometry,
     CylinderGeometry: StubGeometry,
-    MeshStandardMaterial: StubMaterial
+    MeshStandardMaterial: StubMaterial,
+    MeshBasicMaterial: StubMaterial
   };
   return { THREE, disposed };
 }
