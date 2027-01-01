@@ -95,6 +95,11 @@ export function start(options = {}) {
   const initialsForm = documentNode.querySelector('#initials-form');
   const initialsInput = documentNode.querySelector('#initials-input');
   const muteButton = documentNode.querySelector('#mute-button');
+  // Start screen (R3 #6): the run begins only on an explicit press. When the
+  // overlay is absent (injected headless runtimes) the legacy auto-start
+  // fallback at the bottom of start() keeps those seams working unchanged.
+  const startOverlay = documentNode.querySelector('#start-overlay');
+  const startButton = documentNode.querySelector('#start-button');
 
   const scoreStore = createScoreStoreImpl();
   const view = createSceneImpl(sceneTHREE, { canvas });
@@ -287,6 +292,24 @@ export function start(options = {}) {
     setHudHearts(HEARTS_AT_RUN_START);
   }
 
+  function setStartOverlay(open) {
+    if (startOverlay) startOverlay.hidden = !open;
+  }
+
+  // The run begins only from an explicit start press (R3 #6; Dylan-approved
+  // gameplay exception over the reference's auto-run). The first user gesture
+  // — the press itself — also satisfies the browser autoplay policy for the
+  // audio graph.
+  function handleStartPress() {
+    if (game.getState() !== GameState.Boot) return;
+    setStartOverlay(false);
+    beginRun();
+  }
+
+  if (startButton && typeof startButton.addEventListener === 'function') {
+    startButton.addEventListener('click', handleStartPress);
+  }
+
   /**
    * Persist the finished run exactly once. Arcade initials are preferred;
    * empty/invalid input falls back to a default RUNNER name so a score is
@@ -347,7 +370,12 @@ export function start(options = {}) {
   function syncMuteButton() {
     const muted = audio.isMuted();
     if (muteButton) {
-      muteButton.textContent = muted ? 'Sound: off' : 'Sound: on';
+      // The circular button keeps its SVG icon at all times: the sound state
+      // lives in the accessible label / tooltip, never in textContent, which
+      // would replace the glyph inside the fixed 2.5rem circle (R3 #7).
+      const label = muted ? 'Sound: off' : 'Sound: on';
+      muteButton.setAttribute('aria-label', label);
+      muteButton.setAttribute('title', label);
       muteButton.setAttribute('aria-pressed', muted ? 'true' : 'false');
     }
   }
@@ -365,9 +393,17 @@ export function start(options = {}) {
     const key = event && event.key;
     if (key) keyState[key] = true;
     if (key === 'm' || key === 'M') toggleMute();
-    if ((key === 'Enter' || key === ' ') && game.getState() === GameState.GameOver) {
-      if (event && typeof event.preventDefault === 'function') event.preventDefault();
-      restartRun();
+    if (key === 'Enter' || key === ' ') {
+      // The start screen accepts Enter/Space as a secondary start path.
+      if (game.getState() === GameState.Boot) {
+        if (event && typeof event.preventDefault === 'function') event.preventDefault();
+        handleStartPress();
+        return;
+      }
+      if (game.getState() === GameState.GameOver) {
+        if (event && typeof event.preventDefault === 'function') event.preventDefault();
+        restartRun();
+      }
     }
   }
 
@@ -484,7 +520,9 @@ export function start(options = {}) {
     }
 
     course.update(simulatedSeconds);
-    game.update(deltaSeconds);
+    // game.update is a Boot-legal no-op stub in main.js; the boot state has
+    // no update transition, so skip it until the run has explicitly started.
+    if (state !== GameState.Boot) game.update(deltaSeconds);
     if (typeof view.update === 'function') view.update();
     view.renderer.render(view.scene, view.camera);
   }
@@ -500,7 +538,17 @@ export function start(options = {}) {
   audio.load();
   audio.enableAutoUnlock(documentNode);
   syncMuteButton();
-  beginRun();
+  // The explicit start screen gates the first run (R3 #6). When no start
+  // overlay exists (injected headless runtimes), fall back to the legacy
+  // auto-start so those seams keep working unchanged.
+  if (startOverlay || startButton) {
+    setStartOverlay(true);
+    if (typeof startButton === 'object' && startButton && typeof startButton.focus === 'function') {
+      startButton.focus();
+    }
+  } else {
+    beginRun();
+  }
   animate();
 
   // Tiny inspection surface used by headless harnesses and manual debugging.
@@ -511,6 +559,9 @@ export function start(options = {}) {
       getAudioEvents: () => audioEvents.slice(),
       getPendingFinalScore: () => (pendingFinalScore ? { ...pendingFinalScore } : null),
       getCourseCompleted: () => courseCompleted,
+      // Explicit start seam (R3 #6): harnesses and poses use this in place of
+      // the removed auto-start.
+      start: () => handleStartPress(),
       step: (deltaSeconds) => frame(deltaSeconds),
       // Harness-only freeze: stops the live rAF loop so virtual-time
       // captures cannot advance the simulation past the posed frame.
@@ -524,6 +575,8 @@ export function start(options = {}) {
     getAudioEvents: () => audioEvents.slice(),
     getPendingFinalScore: () => (pendingFinalScore ? { ...pendingFinalScore } : null),
     getCourseCompleted: () => courseCompleted,
+    /** Explicit start seam: begins the run (headless harnesses). */
+    start: () => handleStartPress(),
     /** Advance exactly one simulation frame (headless harness seam). */
     step: (deltaSeconds) => frame(deltaSeconds),
     dispose() { running = false; }

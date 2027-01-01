@@ -21,6 +21,7 @@ LATE_INJECT = """<script>
         setTimeout(waitForSeam, 25);
         return;
       }
+      window.riverRun.start(); // Explicit start (R3 #6)
       var target = 420; // metres: past fair start, buoy group at 400 m sits ~20 m ahead in frame
       // Hold full speed during the approach so the ~32 s virtual run lands
       // ~520 m in, past the fair start with buoy groups in frame.

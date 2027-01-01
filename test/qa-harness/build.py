@@ -34,6 +34,8 @@ RUN_INJECT = """<script>
         setTimeout(waitForSeam, 25);
         return;
       }
+      // Explicit start (R3 #6): the run no longer auto-starts.
+      window.riverRun.start();
       // ~8 s of running at default speed with gentle steering.
       key('keydown', 'ArrowRight');
       for (var i = 0; i < 26; i++) window.riverRun.step(0.04);
@@ -89,6 +91,8 @@ GAMEOVER_INJECT = """<script>
         setTimeout(waitForSeam, 25);
         return;
       }
+      // Explicit start (R3 #6): the run no longer auto-starts.
+      rr.start();
       // Drive downstream to just before the first obstacle group while
       // steering to stay in the channel (soft walls keep the hull inside).
       var plan = rr.course.getPlan();

@@ -17,6 +17,7 @@ INJECT = """<script>
         setTimeout(waitForSeam, 25);
         return;
       }
+      window.riverRun.start(); // Explicit start (R3 #6)
       var target = 340;
       var steps = 0;
       while (window.riverRun.getDistanceMeters() < target && steps < 4000) {
