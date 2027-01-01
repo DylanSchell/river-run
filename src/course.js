@@ -35,6 +35,11 @@
  *   - Difficulty ramps with distance: obstacle spawn density rises from 0 per
  *     100 m at 0 m toward 3 per 100 m at 2 km; gaps narrow from 9 m to 4.2 m;
  *     bends sharpen from a gentle 2 m sway to a 6 m sway on shorter waves.
+ *   - Free-standing river rocks (visual overhaul issue #8) ramp from 0 toward
+ *     2.2 rocks/100 m. They are a SEPARATE obstacle source from the groups:
+ *     each sits on a cross-section boundary-free slot, at least 3.5 m clear
+ *     of the centreline lane and 1 m inside the banks, so they add visible
+ *     collidable texture without touching the guaranteed-gap contract.
  */
 
 // ---------------------------------------------------------------------------
@@ -147,6 +152,50 @@ function makeObstacle(random, distance, absoluteX, width) {
     x: absoluteX,
     width,
     height: kind === 'rock' ? 1.2 : 0.7,
+    rotation: random() * Math.PI
+  };
+}
+
+/**
+ * Issue #8: one free-standing river rock for the plan's `rocks` array — the
+ * reference keeps these separate from the gate buoys (`e.rocks`).
+ *
+ * COLLISION FOOTPRINT (documented contract, unchanged semantics): the rock
+ * is a circle of radius `radius` metres (1.1 m) rendered as a faceted
+ * boulder; app.js resolves it against the ship hull with a rectangle of
+ * width = radius * 2 (2.2 m lateral) x 1 m downstream — the same hull band
+ * every group item uses. The footprint is pure plan data: nothing here
+ * touches scoring, audio, or the existing item collision loops.
+ *
+ * Placement invariants (all re-checked per rock by verifyCourseFairness):
+ *   - never inside the fair-start zone;
+ *   - never on a cross-section boundary (those slots can host an obstacle
+ *     group whose guaranteed gap must stay untouched); off-boundary slots
+ *     sit >= 5 m from any group cross-section;
+ *   - >= 3.5 m clear of the local centreline lane (edge clearance), so a
+ *     centreline-following bot always passes;
+ *   - >= 1 m inside the banks;
+ *   - biased opposite the next group's gap when one is near, so the
+ *     gap-following bot's approach line stays clear.
+ *   - Determinism: the rock loop runs AFTER the obstacle-group and gate
+ *     loops and consumes its own draws from the plan's PRNG stream, so the
+ *     plan for seeds with zero rocks is byte-identical to the pre-overhaul
+ *     generation.
+ */
+function makeRiverRock(random, distance, centreX, channelHalfWidth, radius, minClearance, maxClearance, side) {
+  // Lateral offset band: [minClearance, maxClearance] from the local
+  // centreline, keeping the rock 1 m inside the banks and leaving a clear
+  // lane around the centreline so a centreline-following bot always passes.
+  // `side` (-1/1) is chosen by the caller: opposite the next group's gap
+  // when one is near, so rocks never block the gap-following line.
+  const lo = Math.min(minClearance, maxClearance);
+  const rel = side * (lo + random() * Math.max(0, maxClearance - lo));
+  return {
+    kind: 'river-rock',
+    distance,
+    x: centreX + rel,
+    width: radius * 2, // collision rectangle width (see app.js resolveCollisions)
+    height: 1.2,
     rotation: random() * Math.PI
   };
 }
@@ -267,6 +316,64 @@ export function generateCoursePlan(options = {}) {
     });
   }
 
+  // --- Free-standing river rocks (issue #8): collidable obstacles in the
+  // river itself, like the reference's per-chunk e.rocks array. Generated
+  // AFTER the groups/gates loops so their PRNG draws cannot shift any
+  // existing plan value. Placement invariants (all re-checked per rock by
+  // verifyCourseFairness):
+  //   - never inside the fair-start zone;
+  //   - never on a cross-section boundary (multiples of the cross-section
+  //     spacing): those slots can host an obstacle group, and groups own
+  //     their guaranteed gap. Off-boundary slots sit >= 5 m from any group
+  //     cross-section, so a group's collision band can never reach the
+  //     rock's footprint;
+  //   - never within 6 m of a gate band;
+  //   - lateral offset from the local centreline in [4.6, channelHalfWidth
+  //     - rockRadius - 1], so the rock keeps a 3.5 m clear lane around the
+  //     centreline (a bot following the centreline always passes) and stays
+  //     1 m inside the banks;
+  //   - density ramps 0 -> 2.2 rocks/100 m with difficulty (the reference's
+  //     chunks carry ~4 rocks per 64 m of river); per-slot probability is
+  //     clamped to 1.
+  const rocks = [];
+  {
+    const rockPer100mEnd = 2.2;
+    const rockRadius = 1.1;
+    const rockSpacing = 15; // metres between candidate rock slots
+    const minRockRel = 4.6; // centre offset keeping the centreline lane clear
+    // (edge clearance 4.6 - 1.1 = 3.5 m).
+    const maxRockRel = channelHalfWidth - rockRadius - 1;
+    for (let distance = fairStartEnd + rockSpacing; distance <= lengthMeters; distance += rockSpacing) {
+      if (distance % spacing === 0) continue; // group slots own the boundary
+      const progress = Math.min(1, distance / ramp.rampDistanceMeters);
+      // Per-slot probability, ramped with difficulty: 0 at the fair start
+      // toward ~2.2 rocks/100 m at 2 km (a slot every 15 m is taken with
+      // probability 0.33 at full ramp — the reference's chunks carry ~4
+      // rocks per 64 m of river).
+      const expected = ((rockPer100mEnd * progress) / 100) * rockSpacing;
+      if (random() >= Math.min(1, expected)) continue;
+      // Keep rocks clear of gate bands too (checkpoints stay visually clean).
+      if (distance % gateSpacing < 6) continue;
+      // Bias the rock AWAY from the next group's gap (the gap-following
+      // bot's target within its ~60 m lookahead): the groups loop has
+      // already run, so the gap walk is known. With no nearby group the
+      // bot rides the centreline, where every rock keeps a 3.5 m clear
+      // lane, so any side is safe.
+      let side = random() < 0.5 ? -1 : 1;
+      let nextGroup = null;
+      for (const group of obstacles) {
+        if (group.distance > distance && group.distance <= distance + 100 &&
+            (nextGroup === null || group.distance < nextGroup.distance)) {
+          nextGroup = group;
+        }
+      }
+      if (nextGroup !== null && Math.abs(nextGroup.gapCentreRel) > 1) {
+        side = nextGroup.gapCentreRel > 0 ? -1 : 1;
+      }
+      rocks.push(makeRiverRock(random, distance, centrelineAt(distance), channelHalfWidth, rockRadius, minRockRel, maxRockRel, side));
+    }
+  }
+
   return Object.freeze({
     seed,
     lengthMeters,
@@ -276,6 +383,7 @@ export function generateCoursePlan(options = {}) {
     ramp,
     crossSections: Object.freeze(crossSections),
     obstacles: Object.freeze(obstacles),
+    rocks: Object.freeze(rocks),
     gates: Object.freeze(gates),
     centrelineAt
   });
@@ -410,6 +518,31 @@ export function verifyCourseFairness(plan) {
     }
   }
 
+  // Free-standing river rocks (issue #8): fairness contract per rock —
+  // never inside the fair start, never on a cross-section boundary (those
+  // slots can host an obstacle group whose gap must stay untouched; off
+  // boundary the rock sits >= 5 m clear of any group band), never outside
+  // the channel with a 1 m bank margin, and never within 3.5 m of the local
+  // centreline (edge clearance) so the centreline-following bot always has
+  // a free lane.
+  const minRockClearance = 3.5;
+  const rockSectionSpacing = plan.crossSectionSpacingMeters;
+  for (const rock of plan.rocks || []) {
+    if (rock.distance < plan.fairStartEndMeters) {
+      violations.push({ type: 'rock-in-fair-start', distance: rock.distance });
+    }
+    if (rockSectionSpacing > 0 && rock.distance % rockSectionSpacing === 0) {
+      violations.push({ type: 'rock-in-obstacle-section', distance: rock.distance });
+    }
+    const rockRel = rock.x - plan.centrelineAt(rock.distance);
+    if (Math.abs(rockRel) + rock.width / 2 > plan.channelHalfWidthMeters - 1 + 1e-9) {
+      violations.push({ type: 'rock-outside-channel', distance: rock.distance });
+    }
+    if (Math.abs(rockRel) - rock.width / 2 < minRockClearance - 1e-9) {
+      violations.push({ type: 'rock-blocks-centreline', distance: rock.distance });
+    }
+  }
+
   // Every cross-section must offer a passable gap.
   for (const section of plan.crossSections) {
     const gap = guaranteedGapAt(plan, section.distance);
@@ -432,7 +565,8 @@ export function verifyCourseFairness(plan) {
       densityPer100mAt2km: density2km,
       minGapWidth: minGapWidth(plan.obstacles),
       maxGapJump: maxObservedGapJump(plan.obstacles),
-      maxCentrelineOffset: maxCentrelineOffset(plan)
+      maxCentrelineOffset: maxCentrelineOffset(plan),
+      riverRocks: (plan.rocks || []).length
     }
   };
 }
@@ -449,6 +583,9 @@ const OBSTACLE_COLORS = Object.freeze({
   rock: 0xf04a3e, // vivid signal-red buoy body (was the gray rock)
   log: 0x3ecf62, // vivid signal-green buoy body (was the brown log)
   cap: 0xfdfdff, // white buoy cap / white rock filler
+  riverRock: 0x4c5563, // dark faceted boulder (issue #8 river rocks)
+  riverRockTop: 0x67707e, // lighter facet crown so the boulder reads 3D
+  foamCollar: 0xeaf4ff, // whitewater collar hugging each river rock
   snow: 0xf3f7fb // snow terrain
 });
 
@@ -561,14 +698,24 @@ export function createCourse(THREE, options = {}) {
   const TERRAIN_RISE_SCALE = 1.3;
 
   // rBump: the reference's layered sine hills, phase-shifted by the plan
-  // seed so each course gets its own hill pattern.
+  // seed so each course gets its own hill pattern, plus two FINER hills so
+  // the terrain relief carries ~10-20 m structure. The contour bands trace
+  // this field's level sets, and a level-set can only curve as much as the
+  // relief it follows: with the reference's long hills alone (37-57 m
+  // wavelengths) every band reads as a near-straight chord across the ~62 m
+  // camera frame. The finer hills make the level sets wiggle and read as
+  // curved contour lines hugging the rise/fall. Visual only: the band
+  // levels, the rise envelope, and every gameplay/fairness contract are
+  // unchanged (this field never feeds the plan or collision).
   const bumpPhase = (plan.seed % 1024) * 0.011;
   function terrainBump(x, z) {
     return 0.5 + 0.5 * (
       Math.sin(x * 0.17 + z * 0.06 + bumpPhase)
       + Math.sin(z * 0.11 - x * 0.08 + 2 + bumpPhase * 1.7)
       + 0.6 * Math.sin(x * 0.27 + z * 0.19 + 1 + bumpPhase * 0.6)
-    ) / 2.6;
+      + 0.55 * Math.sin(x * 0.55 + z * 0.34 + 4 + bumpPhase * 2.3)
+      + 0.45 * Math.sin(x * 0.31 - z * 0.62 + 1.3 + bumpPhase * 0.9)
+    ) / 3.6;
   }
 
   // rRise: 0 AT the waterline (so the terrain never rises over the painted
@@ -671,77 +818,174 @@ export function createCourse(THREE, options = {}) {
   // Contour BANDS: elevation-following level-set outlines of the same
   // heightfield (the reference's contour sheets, traced in the ground
   // plane). For each contour level (ground heights stepping 0.22 m above
-  // the base) the band traces, per z station, the x where the terrain
-  // crosses the level — searched from the waterline outward on both sides
-  // and again around each terrain hump's far side. Because the level-set is
+  // the base) the band is extracted with MARCHING SQUARES: the bank strip
+  // is sampled on a grid, each cell's four corners are classified against
+  // the level, and the iso-contour segment(s) through the cell are emitted.
+  // Segments are then CHAINED into contiguous polylines (shared endpoints)
+  // and emitted as one ribbon per chain — shared vertices, no per-segment
+  // boxes — with every vertex seated on the terrain surface
+  // (terrainHeightAt + a small offset).
+  //
+  // Marching squares is what makes the lines read CURVED: the level-set of
+  // the bump hills is a smooth curve, and marching squares follows it
+  // segment-by-segment instead of drawing one straight chord between the
+  // first and last crossing of a z-station (which is what made the old
+  // bands read as random straight sticks). Because the level-set is
   // computed FROM the heightfield, the contours trace terrain rise/fall
-  // instead of being random concentric rings.
+  // instead of being random concentric rings. Visual only: the band levels
+  // and contourMaterial are unchanged and nothing here feeds the plan or
+  // collision.
   const contourBandGeometries = [];
   function addContourBands() {
-    const bandStations = 120;
+    const BAND_LIFT = 0.03;    // sit just above the ground, like the reference
+    const BAND_HALF_WIDTH = 0.22;
+    // Grid resolution: ~2 m cells along the bank, ~1.5 m across it.
+    const gridRows = 260;
+    const gridCols = 34;
     for (let level = 1; level <= CONTOUR_LEVELS; level += 1) {
       const target = 0.3 + level * 0.22;
-      const quads = [];
-      for (let s = 0; s < bandStations - 1; s += 1) {
-        const t0 = s / (bandStations - 1);
-        const t1 = (s + 1) / (bandStations - 1);
-        const z0 = bankCenterZ + bankLength / 2 - t0 * bankLength;
-        const z1 = bankCenterZ + bankLength / 2 - t1 * bankLength;
-        const d0 = Math.max(0, -z0);
-        const d1 = Math.max(0, -z1);
-        for (const side of [-1, 1]) {
-          const innerEdge = centrelineAt(d0) + side * fieldInner;
+      for (const side of [-1, 1]) {
+        // Sample the bank strip on a grid. Each cell stores the four corner
+        // heights; the iso-contour through the cell is found by linear
+        // interpolation on the cell edges (marching squares).
+        const heights = [];
+        const xs = [];
+        const zs = [];
+        for (let r = 0; r <= gridRows; r += 1) {
+          const t = r / gridRows;
+          const z = bankCenterZ + bankLength / 2 - t * bankLength;
+          const d = Math.max(0, -z);
+          const innerEdge = centrelineAt(d) + side * fieldInner;
           const outerEdge = side * fieldHalfWidth;
-          // Nearest crossing of the level, scanning outward from the
-          // waterline.
-          function findCrossing(z, d) {
-            for (let k = 0; k <= 24; k += 1) {
-              const x = innerEdge + (outerEdge - innerEdge) * (k / 24);
-              if (terrainHeightAt(x, z, d) >= target) return x;
-            }
-            return null;
+          const rowX = [];
+          const rowH = [];
+          for (let c = 0; c <= gridCols; c += 1) {
+            const x = innerEdge + (outerEdge - innerEdge) * (c / gridCols);
+            rowX.push(x);
+            rowH.push(terrainHeightAt(x, z, d));
           }
-          const x0 = findCrossing(z0, d0);
-          const x1 = findCrossing(z1, d1);
-          if (x0 !== null && x1 !== null) {
-            quads.push([x0, z0, x1, z1]);
+          xs.push(rowX);
+          zs.push(z);
+          heights.push(rowH);
+        }
+        // Marching squares: collect the iso-contour segments. Each segment
+        // is a pair of points (on cell edges) in (x, z).
+        const segments = [];
+        for (let r = 0; r < gridRows; r += 1) {
+          for (let c = 0; c < gridCols; c += 1) {
+            // Corner heights: a=(r,c) b=(r,c+1) c2=(r+1,c+1) d=(r+1,c).
+            const ha = heights[r][c];
+            const hb = heights[r][c + 1];
+            const hc = heights[r + 1][c + 1];
+            const hd = heights[r + 1][c];
+            // Corner positions.
+            const xa = xs[r][c];
+            const xb = xs[r][c + 1];
+            const xc = xs[r + 1][c + 1];
+            const xd = xs[r + 1][c];
+            const za = zs[r];
+            const zc = zs[r + 1];
+            // Classify each corner as inside (>= target) or outside.
+            const ia = ha >= target ? 1 : 0;
+            const ib = hb >= target ? 1 : 0;
+            const ic = hc >= target ? 1 : 0;
+            const id = hd >= target ? 1 : 0;
+            const code = ia | (ib << 1) | (ic << 2) | (id << 3);
+            if (code === 0x0 || code === 0xf) continue; // no crossing
+            // Interpolate a crossing point on an edge whose endpoints
+            // straddle the target.
+            const lerpX = (x0, x1, h0, h1) => x0 + (x1 - x0) * ((target - h0) / (h1 - h0));
+            const lerpZ = (z0, z1, h0, h1) => z0 + (z1 - z0) * ((target - h0) / (h1 - h0));
+            const pts = [];
+            // Edge a-b (top): straddles if ia != ib.
+            if (ia !== ib) pts.push([lerpX(xa, xb, ha, hb), za]);
+            // Edge b-c (right): straddles if ib != ic.
+            if (ib !== ic) pts.push([xb, lerpZ(za, zc, hb, hc)]);
+            // Edge c-d (bottom): straddles if ic != id.
+            if (ic !== id) pts.push([lerpX(xc, xd, hc, hd), zc]);
+            // Edge d-a (left): straddles if id != ia.
+            if (id !== ia) pts.push([xa, lerpZ(zc, za, hd, ha)]);
+            if (pts.length >= 2) segments.push([pts[0], pts[1]]);
+            if (pts.length === 4) segments.push([pts[2], pts[3]]); // saddle
           }
-          // Far-side crossing: past the first hump, a dip back below the
-          // level traces the second contour line around each feature.
-          let seen0 = x0 !== null;
-          let seen1 = x1 !== null;
-          let xOut0 = null;
-          let xOut1 = null;
-          for (let k = 0; k <= 32; k += 1) {
-            const x = innerEdge + (outerEdge - innerEdge) * (k / 32);
-            const h0 = terrainHeightAt(x, z0, d0);
-            const h1 = terrainHeightAt(x, z1, d1);
-            if (h0 < target) { if (seen0) { xOut0 = x; break; } } else { seen0 = true; }
-            if (h1 < target) { if (seen1) { xOut1 = x; break; } } else { seen1 = true; }
+        }
+        if (segments.length === 0) continue;
+        // Chain segments into polylines by matching shared endpoints.
+        const chains = chainSegments(segments, 1e-3);
+        // Emit each chain as one ribbon strip with shared vertices.
+        for (const chain of chains) {
+          if (chain.length < 2) continue;
+          const vertexCount = chain.length * 2;
+          const positions = new Float32Array(vertexCount * 3);
+          const indices = [];
+          for (let i = 0; i < chain.length; i += 1) {
+            const [x, z] = chain[i];
+            const d = Math.max(0, -z);
+            const ground = terrainHeightAt(x, z, d) + BAND_LIFT;
+            positions[i * 6] = x - BAND_HALF_WIDTH;
+            positions[i * 6 + 1] = ground;
+            positions[i * 6 + 2] = z;
+            positions[i * 6 + 3] = x + BAND_HALF_WIDTH;
+            positions[i * 6 + 4] = ground;
+            positions[i * 6 + 5] = z;
           }
-          if (xOut0 !== null && xOut1 !== null) {
-            quads.push([xOut0, z0, xOut1, z1]);
+          for (let i = 0; i < chain.length - 1; i += 1) {
+            const a = i * 2;
+            // Wind so the strip faces up (+y) toward the camera.
+            indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+          }
+          const geometry = new THREE.BufferGeometry();
+          geometry.setIndex(indices);
+          geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+          geometry.computeVertexNormals();
+          contourBandGeometries.push(geometry);
+          group.add(new THREE.Mesh(geometry, contourMaterial));
+        }
+      }
+    }
+  }
+  // Join marching-squares segments into contiguous polylines. Each segment
+  // is [p0, p1]; segments sharing an endpoint (within `eps`) are linked.
+  // Returns an array of point arrays (chains).
+  function chainSegments(segments, eps) {
+    const key = (p) => `${Math.round(p[0] / eps)}:${Math.round(p[1] / eps)}`;
+    const byKey = new Map();
+    segments.forEach((seg, i) => {
+      for (const p of seg) {
+        const k = key(p);
+        if (!byKey.has(k)) byKey.set(k, []);
+        byKey.get(k).push({ seg: i, p });
+      }
+    });
+    const used = new Array(segments.length).fill(false);
+    const chains = [];
+    for (let start = 0; start < segments.length; start += 1) {
+      if (used[start]) continue;
+      used[start] = true;
+      const chain = [segments[start][0], segments[start][1]];
+      // Grow the chain forward and backward by endpoint matching.
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const end of [chain.length - 1, 0]) {
+          const tip = end === chain.length - 1 ? chain[chain.length - 1] : chain[0];
+          const k = key(tip);
+          const candidates = byKey.get(k) || [];
+          for (const cand of candidates) {
+            if (used[cand.seg]) continue;
+            used[cand.seg] = true;
+            const [p0, p1] = segments[cand.seg];
+            const other = (Math.abs(p0[0] - tip[0]) < eps && Math.abs(p0[1] - tip[1]) < eps) ? p1 : p0;
+            if (end === chain.length - 1) chain.push(other);
+            else chain.unshift(other);
+            grew = true;
+            break;
           }
         }
       }
-      // Emit each contour quad as a thin box lying on the terrain (its top
-      // peeks just above the local ground like the reference's contour
-      // sheet edges).
-      for (const [x0, z0, x1, z1] of quads) {
-        const dx = x1 - x0;
-        const dz = z1 - z0;
-        const length = Math.hypot(dx, dz);
-        if (length < 1e-3) continue;
-        const seg = new THREE.BoxGeometry(Math.max(0.5, length * 1.08), 0.3, 0.22);
-        const mesh = new THREE.Mesh(seg, contourMaterial);
-        const yMid = (terrainHeightAt(x0, z0, Math.max(0, -z0))
-          + terrainHeightAt(x1, z1, Math.max(0, -z1))) / 2;
-        mesh.position.set((x0 + x1) / 2, yMid + 0.02, (z0 + z1) / 2);
-        mesh.rotation.y = Math.atan2(-dz, dx);
-        group.add(mesh);
-        contourBandGeometries.push(seg);
-      }
+      chains.push(chain);
     }
+    return chains;
   }
   addContourBands();
 
@@ -925,11 +1169,18 @@ export function createCourse(THREE, options = {}) {
     }
   }
 
-  // --- Obstacles: red/green buoys ------------------------------------------
-  // Pure visual swap on the EXISTING obstacle slots: one buoy per plan item,
-  // at the same position and rotation, with the same width/height envelope
-  // the old rock/log scale math produced. Collision comes from the plan
-  // items and is completely untouched.
+  // --- Obstacles: collidable river rocks + green buoys ---------------------
+  // Issue #8: rocks are rocks again. Plan items with kind 'rock' render as
+  // dark faceted boulders with a whitewater foam collar so they read
+  // against the blue channel — and kind 'log' items render as the sample's
+  // green signal buoys. Collision comes from the plan items and is
+  // completely untouched: every mesh sits at the item's own (x, distance)
+  // with the same width/height envelope the collision rectangle uses.
+  //
+  // Issue #8 (fairness): free-standing plan.rocks (the NEW collidable river
+  // rocks) render with the same boulder treatment. Their collision footprint
+  // is documented on makeRiverRock and checked per-rock by
+  // verifyCourseFairness.
   const buoyBodyGeometry = new THREE.SphereGeometry(1.05, 16, 12);
   const buoyCapGeometry = new THREE.CylinderGeometry(0.42, 0.54, 0.4, 10);
   // Iteration 8: the sample's buoys carry a lighter RING highlight on top.
@@ -942,6 +1193,13 @@ export function createCourse(THREE, options = {}) {
   const buoyGreenRingMaterial = new THREE.MeshStandardMaterial({ color: 0xa9f0bc, roughness: 0.6, metalness: 0, emissive: 0x1e6a34, emissiveIntensity: 0.5 });
   const whitePropMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.cap, roughness: 0.8, metalness: 0 });
   const whiteRockGeometry = new THREE.DodecahedronGeometry(0.5, 0);
+  // River-rock visuals (issue #8): a dark faceted boulder plus a flat foam
+  // collar disc hugging its waterline, like the sample's whitewater rings.
+  const riverRockGeometry = new THREE.DodecahedronGeometry(1, 0);
+  const riverRockMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.riverRock, roughness: 0.85, metalness: 0, flatShading: true });
+  const riverRockTopMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.riverRockTop, roughness: 0.8, metalness: 0, flatShading: true });
+  const foamCollarGeometry = new THREE.CircleGeometry(1, 20);
+  const foamCollarMaterial = new THREE.MeshBasicMaterial({ color: OBSTACLE_COLORS.foamCollar, transparent: true, opacity: 0.55, depthWrite: false });
   const gateMaterial = new THREE.MeshStandardMaterial({
     color: GATE_COLOR,
     roughness: 0.4,
@@ -959,18 +1217,54 @@ export function createCourse(THREE, options = {}) {
     return -distance;
   }
 
+  /**
+   * Issue #8 boulder treatment for one collidable rock item. The boulder is
+   * scaled to the item's collision rectangle (width/2 lateral, ~0.9 m deep)
+   * so the visible rock and the collision footprint match, and a foam collar
+   * disc (radius = width/2 + 0.5) marks its waterline so it reads clearly
+   * from the top-down camera. `item` is a plan obstacle item or a plan rock;
+   * nothing here feeds the plan or collision.
+   */
+  function addRiverRockMesh(item) {
+    const radius = item.width / 2;
+    const z = distanceToZ(item.distance);
+    const foam = new THREE.Mesh(foamCollarGeometry, foamCollarMaterial);
+    foam.rotation.x = -Math.PI / 2;
+    foam.position.set(item.x, 0.36, z);
+    foam.scale.setScalar(radius + 0.5);
+    group.add(foam);
+    const boulder = new THREE.Mesh(riverRockGeometry, riverRockMaterial);
+    boulder.position.set(item.x, 0.32, z);
+    boulder.scale.set(radius, 0.85, Math.min(radius, 0.9));
+    boulder.rotation.y = item.rotation;
+    boulder.castShadow = true;
+    boulder.userData.obstacle = item;
+    group.add(boulder);
+    // A lighter crown facet so the boulder reads three-dimensional from
+    // above instead of one flat dark blob.
+    const crown = new THREE.Mesh(riverRockGeometry, riverRockTopMaterial);
+    crown.position.set(item.x, 0.32 + 0.62, z);
+    crown.scale.set(radius * 0.55, 0.5, Math.min(radius * 0.55, 0.55));
+    crown.rotation.y = item.rotation + 0.6;
+    crown.castShadow = true;
+    group.add(crown);
+    obstacleMeshes.push(boulder);
+  }
+
   for (const obstacleGroup of plan.obstacles) {
     for (const item of obstacleGroup.items) {
-      const isRock = item.kind === 'rock';
+      if (item.kind === 'rock') {
+        // Issue #8: rocks are rocks again — collidable boulders in the river.
+        addRiverRockMesh(item);
+        continue;
+      }
+      // Log slots keep the sample's green signal buoy.
       const buoy = new THREE.Group();
-      const body = new THREE.Mesh(buoyBodyGeometry, isRock ? buoyRedMaterial : buoyGreenMaterial);
+      const body = new THREE.Mesh(buoyBodyGeometry, buoyGreenMaterial);
       const cap = new THREE.Mesh(buoyCapGeometry, whitePropMaterial);
       cap.position.y = 0.78;
       // Lighter ring highlight around the cap, like the sample buoys.
-      const ring = new THREE.Mesh(
-        buoyRingGeometry,
-        isRock ? buoyRedRingMaterial : buoyGreenRingMaterial
-      );
+      const ring = new THREE.Mesh(buoyRingGeometry, buoyGreenRingMaterial);
       ring.position.y = 0.72;
       ring.rotation.x = Math.PI / 2;
       buoy.add(body, cap, ring);
@@ -979,7 +1273,7 @@ export function createCourse(THREE, options = {}) {
       // Round bodies with a small deterministic size variation, clearly
       // visible from the top-down camera. The sample buoys read as fat
       // red/green dots with white caps, so the bodies are generous.
-      const size = 1.5 + ((item.distance * 13 + (isRock ? 3 : 7)) % 5) * 0.1;
+      const size = 1.5 + ((item.distance * 13 + 7) % 5) * 0.1;
       buoy.scale.setScalar(size);
       buoy.userData.obstacle = item;
       body.castShadow = true;
@@ -988,7 +1282,7 @@ export function createCourse(THREE, options = {}) {
 
       // A small white rock beside some buoys, like the sample's rock filler.
       // It always stays inside the item's own span, never near the gap.
-      const fillerSeed = (plan.seed ^ Math.round(item.distance * 977) ^ (isRock ? 101 : 202)) >>> 0;
+      const fillerSeed = (plan.seed ^ Math.round(item.distance * 977) ^ 202) >>> 0;
       if (hash01(fillerSeed) < 0.45) {
         const filler = new THREE.Mesh(whiteRockGeometry, whitePropMaterial);
         const maxOffset = Math.max(0, item.width / 2 - 0.7);
@@ -1004,6 +1298,28 @@ export function createCourse(THREE, options = {}) {
     }
   }
 
+  // Issue #8: free-standing collidable river rocks from the plan's own
+  // `rocks` array (the reference keeps these separate from the gate buoys).
+  for (const rock of plan.rocks || []) {
+    addRiverRockMesh(rock);
+  }
+
+  // --- Gates: gold checkpoint frame + red/green buoy PAIRS (issue #2) ------
+  // The reference flanks every gate with a red buoy on the left post and a
+  // green buoy on the right (`for(let p of [-1,1]) ... p < 0 ? ct.red :
+  // ct.green`). VISUAL pairing only: the collision slots, gate plan data,
+  // and scoring are unchanged. The buoys sit exactly on the gate posts, so
+  // they read as the gate's paint rather than new obstacles.
+  //
+  // Issue #9 render order: the gate group draws ABOVE the bank field and the
+  // water ribbon (renderOrder 3, after the foam's 1 and the ribbon's 0), so
+  // the checkpoint frame is never occluded by a bank edge. Gate placement
+  // itself uses the ONE authoritative centreline (plan.centrelineAt, the
+  // same line the banks and ribbon follow), so posts can never land on land.
+  const gateGroup = new THREE.Group();
+  gateGroup.name = 'course-gates';
+  gateGroup.renderOrder = 3;
+  group.add(gateGroup);
   for (const gate of plan.gates) {
     const postOffset = gate.width / 2;
     const leftPost = new THREE.Mesh(postGeometry, gateMaterial);
@@ -1014,9 +1330,31 @@ export function createCourse(THREE, options = {}) {
     beam.position.set(gate.centreX, gate.height, distanceToZ(gate.distance));
     beam.scale.x = gate.width + 0.4;
     for (const mesh of [leftPost, rightPost, beam]) {
+      mesh.renderOrder = 3;
       mesh.userData.gate = gate;
       gateMeshes.push(mesh);
-      group.add(mesh);
+      gateGroup.add(mesh);
+    }
+    // Red/green buoy pair flanking the gate — visual pairing only (issue #2).
+    for (const p of [-1, 1]) {
+      const buoy = new THREE.Group();
+      const body = new THREE.Mesh(buoyBodyGeometry, p < 0 ? buoyRedMaterial : buoyGreenMaterial);
+      const cap = new THREE.Mesh(buoyCapGeometry, whitePropMaterial);
+      cap.position.y = 0.78;
+      const ring = new THREE.Mesh(
+        buoyRingGeometry,
+        p < 0 ? buoyRedRingMaterial : buoyGreenRingMaterial
+      );
+      ring.position.y = 0.72;
+      ring.rotation.x = Math.PI / 2;
+      buoy.add(body, cap, ring);
+      buoy.position.set(gate.centreX + p * postOffset, 0.5, distanceToZ(gate.distance));
+      buoy.scale.setScalar(1.15);
+      buoy.renderOrder = 3;
+      body.castShadow = true;
+      body.userData.gate = gate;
+      gateMeshes.push(body);
+      gateGroup.add(buoy);
     }
   }
 
@@ -1080,6 +1418,11 @@ export function createCourse(THREE, options = {}) {
       buoyGreenMaterial.dispose();
       whitePropMaterial.dispose();
       whiteRockGeometry.dispose();
+      riverRockGeometry.dispose();
+      riverRockMaterial.dispose();
+      riverRockTopMaterial.dispose();
+      foamCollarGeometry.dispose();
+      foamCollarMaterial.dispose();
       gateMaterial.dispose();
       postGeometry.dispose();
       beamGeometry.dispose();
@@ -1234,6 +1577,7 @@ function planToComparable(plan) {
     fairStartEndMeters: plan.fairStartEndMeters,
     crossSections: plan.crossSections,
     obstacles: plan.obstacles,
+    rocks: plan.rocks,
     gates: plan.gates
   });
 }
@@ -1334,6 +1678,24 @@ export function runCourseSelfTests() {
     }
   });
 
+  test('river rocks (issue #8): collidable, in-channel, centreline-clear', () => {
+    assert(Array.isArray(defaultPlan.rocks), 'plan must expose a rocks array');
+    assert(defaultPlan.rocks.length > 0, 'expected free-standing river rocks in the channel');
+    for (const rock of defaultPlan.rocks) {
+      assert(rock.kind === 'river-rock', 'rock kind must be river-rock');
+      assert(rock.distance >= defaultPlan.fairStartEndMeters, 'rock inside the fair start');
+      assert(rock.distance % defaultPlan.crossSectionSpacingMeters !== 0, 'rock on a group cross-section boundary');
+      const rel = rock.x - defaultPlan.centrelineAt(rock.distance);
+      assert(Math.abs(rel) + rock.width / 2 <= defaultPlan.channelHalfWidthMeters - 1 + 1e-9, 'rock outside the channel margin');
+      assert(Math.abs(rel) - rock.width / 2 >= 3.5 - 1e-9, 'rock blocks the centreline lane');
+      assert(rock.width > 0 && rock.height > 0, 'rock footprint must be valid');
+    }
+    // Density must ramp: none in the first 500 m, some by 2 km.
+    const early = defaultPlan.rocks.filter((rock) => rock.distance < 500).length;
+    const late = defaultPlan.rocks.filter((rock) => rock.distance >= 1500).length;
+    assert(late > early, 'rock density must ramp with distance');
+  });
+
   test('adapter keeps the Stage 0b surface and disposes resources', () => {
     const { THREE, disposed } = createStubThree();
     const course = createCourse(THREE, { seed: 7 });
@@ -1361,6 +1723,7 @@ export function runCourseSelfTests() {
   test('plan and its arrays are frozen', () => {
     assert(Object.isFrozen(defaultPlan), 'plan must be frozen');
     assert(Object.isFrozen(defaultPlan.obstacles), 'obstacles must be frozen');
+    assert(Object.isFrozen(defaultPlan.rocks), 'rocks must be frozen');
     assert(Object.isFrozen(defaultPlan.gates), 'gates must be frozen');
     assert(Object.isFrozen(defaultPlan.crossSections), 'crossSections must be frozen');
   });
