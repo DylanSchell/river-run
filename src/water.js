@@ -141,14 +141,23 @@ void main() {
   // ============================================== TRAVELLING CRESTS =======
   // Downstream wave fronts whose phase drifts with the current and is warped
   // across the channel so they arc and break rather than reading as straight
-  // stripes. Steep crest lips catch a bright cool rim; the face lightens.
-  float crestWarp = valueNoise(vec2(lateral * 4.5, zFlow * 0.045 + 1.3)) - 0.5;
-  float crestPhase = zFlow * 0.42 + lateral * 2.6 + crestWarp * 3.4;
+  // stripes. A patchy break mask lets each front lift in stretches and fade
+  // out in others, so the field never reads as evenly spaced ribs. Steep
+  // crest lips catch a bright cool rim; the face lightens.
+  float crestWarp = valueNoise(vec2(lateral * 4.5 + 1.1, zFlow * 0.045 + 1.3)) - 0.5;
+  float crestBow = sin(lateral * 5.3 + zFlow * 0.031 + 0.7) * 1.25;
+  float crestPhase = zFlow * 0.38 + lateral * 2.2 + crestBow + crestWarp * 3.4;
   float crestWave = sin(crestPhase);
-  float crest = smoothstep(0.45, 0.95, crestWave);
-  float crestLip = smoothstep(0.86, 1.0, crestWave);
+  float crestBreak = valueNoise(vec2(lateral * 2.4 + 3.3, zFlow * 0.034 + 5.7));
+  float crestMask = smoothstep(0.34, 0.62, crestBreak);
+  float crest = smoothstep(0.45, 0.95, crestWave) * crestMask;
+  float crestLip = smoothstep(0.86, 1.0, crestWave) * smoothstep(0.46, 0.72, crestBreak);
   color = mix(color, shallowColor * 1.25 + vec3(0.04, 0.09, 0.10), crest * 0.45);
   color += vec3(0.10, 0.19, 0.20) * crestLip;
+  // A slower, lower-amplitude swell under the crests gives the surface two
+  // timescales and breaks up any residual periodicity.
+  float swellWave = sin(zFlow * 0.135 + lateral * 1.4 + crestBow * 0.5 + 2.1);
+  color *= 1.0 + 0.06 * swellWave;
 
   // ============================================== EDDIES ===================
   // Rotating swirl cells drifting downstream between the crests. A spiral
