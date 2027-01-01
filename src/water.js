@@ -40,10 +40,10 @@ varying float vSlope;
 float waveHeight(vec2 p, float t) {
   float h = 0.0;
   // Long swell travelling downstream (world -z) so the flow reads directionally.
-  h += sin(p.y * 0.32 + t * 1.15) * 0.16;
-  h += sin(p.x * 0.55 - p.y * 0.21 + t * 0.85) * 0.10;
-  h += sin(p.x * 1.35 + p.y * 0.75 + t * 1.70) * 0.05;
-  h += sin((p.x - p.y) * 2.60 - t * 2.40) * 0.03;
+  h += sin(p.y * 0.32 + t * 1.15) * 0.22;
+  h += sin(p.x * 0.55 - p.y * 0.21 + t * 0.85) * 0.14;
+  h += sin(p.x * 1.35 + p.y * 0.75 + t * 1.70) * 0.07;
+  h += sin((p.x - p.y) * 2.60 - t * 2.40) * 0.04;
   return h;
 }
 
@@ -105,11 +105,11 @@ void main() {
 
   // Flowing current streaks, stretched along the direction of travel.
   float flow = flowNoise(vec2(p.x * 1.6, p.y * 0.45), uTime);
-  base += uShallowColor * (flow - 0.45) * 0.22;
+  base += uShallowColor * (flow - 0.45) * 0.26;
 
   // Cartoon wave crests: pale bands on the brightest wave tops.
-  float crestBand = smoothstep(0.10, 0.24, vCrest);
-  base = mix(base, uSkyColor * 0.92 + vec3(0.06), crestBand * 0.55);
+  float crestBand = smoothstep(0.14, 0.34, vCrest);
+  base = mix(base, uSkyColor * 0.95 + vec3(0.05), crestBand * 0.65);
 
   // Crest strokes: thin pale lines where the surface tilts hardest, drawn
   // from smooth value noise instead of hard pixel cells so they stay soft
@@ -205,9 +205,9 @@ export function createWater(THREE, options = {}) {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uDeepColor: { value: new THREE.Color(options.deepColor ?? 0x0f6ea8) },
-      uShallowColor: { value: new THREE.Color(options.shallowColor ?? 0x35b6d9) },
-      uSkyColor: { value: new THREE.Color(options.skyColor ?? 0xcfeef8) },
+      uDeepColor: { value: new THREE.Color(options.deepColor ?? 0x2f8fe6) },
+      uShallowColor: { value: new THREE.Color(options.shallowColor ?? 0x74c7f4) },
+      uSkyColor: { value: new THREE.Color(options.skyColor ?? 0xeaf8ff) },
       uHalfWidth: { value: halfWidth },
       uFogColor: { value: new THREE.Color(options.fogColor ?? 0x9fd9ef) },
       uFogNear: { value: options.fogNear ?? 35 },
@@ -236,7 +236,7 @@ export function createWater(THREE, options = {}) {
       uniforms: {
         uTime: { value: 0 },
         uFlow: { value: flowSpeed },
-        uFoamColor: { value: new THREE.Color(options.foamColor ?? 0xf4fbff) }
+        uFoamColor: { value: new THREE.Color(options.foamColor ?? 0xffffff) }
       },
       vertexShader: CREST_VERTEX_SHADER,
       fragmentShader: CREST_FRAGMENT_SHADER
