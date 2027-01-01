@@ -186,8 +186,15 @@ function createAudioStub() {
   };
 }
 
-function createCourseStub(lengthMeters) {
+function createCourseStub(lengthMeters, clean) {
   const plan = generateCoursePlan({ lengthMeters: lengthMeters || 2500 });
+  // `clean` drops obstacles and free-standing rocks: used by the distance-driven
+  // checks (the kilometre voice events, the level ramp) so they test the app's
+  // distance logic without depending on a bot surviving the harder round-4
+  // course. The real plan is still the one the app reads.
+  const effectivePlan = clean
+    ? Object.assign({}, plan, { obstacles: [], rocks: [] })
+    : plan;
   const group = new (function GroupStub() {
     this.children = [];
     this.position = { x: 0, y: 0, z: 0 };
@@ -195,11 +202,11 @@ function createCourseStub(lengthMeters) {
   })();
   return {
     group,
-    getPlan() { return plan; },
-    getGapAt(distanceMeters) { return guaranteedGapAt(plan, distanceMeters); },
-    getGates() { return plan.gates; },
-    getFairStartZone() { return { startMeters: 0, endMeters: plan.fairStartEndMeters }; },
-    getFairnessReport() { return verifyCourseFairness(plan); },
+    getPlan() { return effectivePlan; },
+    getGapAt(distanceMeters) { return guaranteedGapAt(effectivePlan, distanceMeters); },
+    getGates() { return effectivePlan.gates; },
+    getFairStartZone() { return { startMeters: 0, endMeters: effectivePlan.fairStartEndMeters }; },
+    getFairnessReport() { return verifyCourseFairness(effectivePlan); },
     update() {},
     dispose() {}
   };
@@ -217,7 +224,7 @@ function startApp(options) {
     createScene: () => ({ scene: new three.Scene(), camera: new three.Camera(), renderer: { render() {} } }),
     createWater: () => ({ mesh: new three.Mesh(), update() {}, dispose() {} }),
     createShip: () => ({ group: new three.Group(), update() {}, dispose() {} }),
-    createCourse: () => createCourseStub(options && options.courseLengthMeters),
+    createCourse: () => createCourseStub(options && options.courseLengthMeters, options && options.clean),
     createAudio: () => audioStub,
     createScoreStore: (options && options.createScoreStore) || (() => createScoreStore({ storage: createMemoryStorage() }))
   });
@@ -305,13 +312,69 @@ function releaseKey(fixture, key) {
 }
 
 /**
- * A gap-following bot with lookahead: it targets the guaranteed passable gap
- * of the next obstacle group ahead (scanning the course plan), which is the
- * seam the app uses to make the generated difficulty ramp playable. A
- * lookahead of ~60 m gives the bot time to slide laterally before each group
- * arrives at 8 m/s. Returns false if the run ends before the predicate.
+ * Round-4 60 fps gap-follower (1/60 s step, deadband = ONE lateral step).
+ *
+ * Contract (Dylan calibration 2027-01-01): a 1/60 s gap-following bot whose
+ * deadband is one lateral step completes the full 3500 m course on the harder
+ * round-4 settings (density 4.0/100 m at 2 km, gap 3.4 m, min gap 3.2 m,
+ * uncapped speed ramp, lateral steering 0.9 x forward speed). The old 0.1 s
+ * bot is NOT a gate any more: it cannot thread the harder course and its
+ * result is only reported (see the coarse-bot report test below).
+ *
+ * The deadband is measured from the ship itself: one steered frame moves the
+ * hull `lateralSpeed * dt` = 0.9 x the forward step, so comparing the gap
+ * error against 0.9 x the last forward step is "one lateral step" without
+ * hard-coding a speed. It is refreshed whenever the bot steers.
  */
-function simulateBotUntil(fixture, predicate, maxSteps = 60000) {
+function simulateGapBotUntil(fixture, predicate, options) {
+  const config = options || {};
+  const dt = config.dt === undefined ? 1 / 60 : config.dt;
+  const lookahead = config.lookahead === undefined ? 60 : config.lookahead;
+  const maxSteps = config.maxSteps || 400000;
+  const plan = fixture.app.course.getPlan();
+  let direction = 0;
+  const setDirection = (next) => {
+    if (next === direction) return;
+    if (direction !== 0) releaseKey(fixture, direction < 0 ? 'ArrowLeft' : 'ArrowRight');
+    direction = next;
+    if (direction !== 0) steer(fixture, direction < 0 ? 'ArrowLeft' : 'ArrowRight');
+  };
+  let forwardStep = 0;
+  let previousDistance = fixture.app.getDistanceMeters();
+  for (let i = 0; i < maxSteps; i += 1) {
+    if (predicate()) return true;
+    if (fixture.app.game.getState() !== GameState.Running) return false;
+    const shipDistance = fixture.app.getDistanceMeters() + 6; // SHIP_COURSE_OFFSET
+    // Target the nearest group the ship is crossing or approaching within the
+    // lookahead; otherwise drift to the centreline of the current cross-section.
+    // The -3.5 lower bound keeps a group targeted for its whole collision band
+    // (the hull is +/-3.4 m around the cross-section), so the bot never abandons
+    // a gap while still inside it.
+    let targetX = plan.centrelineAt(shipDistance);
+    let bestDistance = Infinity;
+    for (const group of plan.obstacles) {
+      const delta = group.distance - shipDistance;
+      if (delta >= -3.5 && delta < lookahead && delta < bestDistance) {
+        bestDistance = delta;
+        targetX = group.gapCentre;
+      }
+    }
+    const shipX = fixture.app.ship.group.position.x;
+    const delta = targetX - shipX;
+    const deadband = Math.max(0.9 * forwardStep, 1e-6);
+    if (delta > deadband) setDirection(1);
+    else if (delta < -deadband) setDirection(-1);
+    else setDirection(0);
+    fixture.app.step(dt);
+    const distance = fixture.app.getDistanceMeters();
+    if (distance - previousDistance > 1e-9) forwardStep = distance - previousDistance;
+    previousDistance = distance;
+  }
+  return false;
+}
+
+/** The retired round-3 coarse bot (0.1 s steps, fixed 0.75 m deadband). */
+function simulateCoarseBotUntil(fixture, predicate, maxSteps = 60000) {
   const plan = fixture.app.course.getPlan();
   const lookahead = 60;
   let direction = 0;
@@ -414,34 +477,53 @@ test('game over shows initials and records exactly one normalized entry', () => 
   equal(table.length, 1, 'exactly one entry after save');
   equal(table[0].name, 'ABC');
   equal(table[0].score, 420);
+  // Round 4 (plan step C): after the initials are entered the game-over panel
+  // closes and the START SPLASH returns — the run must not restart straight
+  // into gameplay. State stays GameOver until the next Start press.
+  equal(fixture.app.game.getState(), GameState.GameOver, 'run stays ended after initials');
+  equal(fixture.documentNode.nodes['#game-over-panel'].hidden, true, 'game-over panel closes');
+  equal(fixture.documentNode.nodes['#start-overlay'].hidden, false, 'start splash returns');
+  const distanceAtSplash = fixture.app.getDistanceMeters();
+  fixture.app.step(0.1);
+  fixture.app.step(0.1);
+  equal(fixture.app.getDistanceMeters(), distanceAtSplash, 'nothing advances while the splash is up');
 });
 
-test('restart without initials records one default entry and resets run state', () => {
+test('restart without initials records one default entry and returns to the splash', () => {
   const storage = createMemoryStorage();
   const fixture = startApp({ createScoreStore: () => createScoreStore({ storage }) });
   pressStart(fixture);
   fixture.app.game.addScore(420);
   fixture.app.game.gameOver();
-  // Restart via the same path a browser uses: submit the initials form with
+  // Play-again via the same path a browser uses: submit the initials form with
   // empty input (the play-again button is type=submit, so it submits too).
+  // Round 4: this records the default name and lands on the START SPLASH.
   fixture.documentNode.nodes['#initials-form'].dispatch('submit');
   const table = createScoreStore({ storage }).list();
   equal(table.length, 1, 'one default entry after unsaved restart');
   equal(table[0].score, 420);
   equal(table[0].name, 'RUNNER 1');
-  equal(fixture.app.game.getState(), GameState.Running);
+  equal(fixture.app.game.getState(), GameState.GameOver, 'still ended until Start is pressed');
+  equal(fixture.documentNode.nodes['#game-over-panel'].hidden, true, 'game-over panel closes');
+  equal(fixture.documentNode.nodes['#start-overlay'].hidden, false, 'start splash returns');
+  // The Start button at the returned splash begins the next run cleanly.
+  pressStart(fixture);
+  equal(fixture.app.game.getState(), GameState.Running, 'Start at the splash begins a run');
+  equal(fixture.documentNode.nodes['#start-overlay'].hidden, true, 'splash dismissed');
   equal(fixture.app.getDistanceMeters(), 0, 'distance reset on restart');
   equal(fixture.app.game.getScore(), 0, 'score reset on restart');
   equal(fixture.app.game.getLevel(), 1, 'level reset on restart');
   equal(fixture.app.course.group.position.z, 0, 'course scroll reset on restart');
+  equal(createScoreStore({ storage }).list().length, 1, 'no duplicate entry from the splash round-trip');
 });
 
 test('levels 2-9 fire in play and each has a committed voice line', () => {
   const fixture = startApp({ courseLengthMeters: 3500 });
   pressStart(fixture);
   // The level voice set covers 1-9 and levels advance every 250 m, so level
-  // 9 fires at 2 km. A gap-following bot threads the ramped course there.
-  const reached = simulateBotUntil(fixture, () => fixture.app.game.getLevel() >= 9);
+  // 9 fires at 2 km. The 60 fps gap-following bot threads the harder
+  // round-4 course that far (it completes the full 3500 m).
+  const reached = simulateGapBotUntil(fixture, () => fixture.app.game.getLevel() >= 9);
   equal(reached, true, 'level 9 reached within a 2 km run');
   const levelCalls = fixture.audioStub.events
     .filter((call) => call.event === 'level')
@@ -453,14 +535,52 @@ test('levels 2-9 fire in play and each has a committed voice line', () => {
 });
 
 test('kilometer voice events fire at 1, 2, and 3 km', () => {
-  const fixture = startApp({ courseLengthMeters: 3500 });
+  // Round 4 retired the "bot reaches 3 km" gate: the harder calibrated course
+  // may kill a bot before then. The kilometre voice events are app distance
+  // logic, so they are driven on a CLEAN course stub (same real plan and
+  // speed ramp, no obstacles in the way).
+  const fixture = startApp({ courseLengthMeters: 3500, clean: true });
   pressStart(fixture);
-  const reached = simulateBotUntil(fixture, () => fixture.app.getDistanceMeters() >= 3000);
-  equal(reached, true, 'run reaches 3 km');
+  for (let i = 0; i < 400000 && fixture.app.getDistanceMeters() < 3000; i += 1) {
+    if (fixture.app.game.getState() !== GameState.Running) break;
+    fixture.app.step(1 / 60);
+  }
+  equal(fixture.app.getDistanceMeters() >= 3000, true, 'run reaches 3 km on a clean course');
   const kmCalls = fixture.audioStub.events
     .filter((call) => call.event === 'kilometer')
     .map((call) => call.payload.kilometer);
   equal(kmCalls.join(','), '1,2,3', 'kilometer events in order');
+});
+
+test('the 60 fps gap-follower completes the full 3500 m round-4 course', () => {
+  const fixture = startApp({ courseLengthMeters: 3500 });
+  pressStart(fixture);
+  const plan = fixture.app.course.getPlan();
+  const finished = simulateGapBotUntil(
+    fixture,
+    () => fixture.app.getCourseCompleted() === true
+      || fixture.app.game.getState() === GameState.GameOver,
+    { maxSteps: 500000 }
+  );
+  assert(finished, 'bot run ended');
+  equal(fixture.app.getCourseCompleted(), true, 'bot completed the 3500 m course');
+  assert(fixture.app.getDistanceMeters() >= plan.lengthMeters - 1,
+    `bot reached ${fixture.app.getDistanceMeters()} of ${plan.lengthMeters} m`);
+});
+
+test('coarse 0.1 s bot result is reported, never gated (retired contract)', () => {
+  // The old coarse bot (0.1 s steps, fixed 0.75 m deadband) is no longer a
+  // gate: on the harder calibration it is expected to die well before 3 km.
+  // It is only reported so a regression in the difficulty curve stays visible.
+  const fixture = startApp({ courseLengthMeters: 3500 });
+  pressStart(fixture);
+  const reached = simulateCoarseBotUntil(
+    fixture,
+    () => fixture.app.getDistanceMeters() >= 3500
+  );
+  console.log(`INFO coarse 0.1 s bot: reached ${fixture.app.getDistanceMeters().toFixed(1)} m ` +
+    `(${fixture.app.getCourseCompleted() ? 'completed' : 'ended: ' + fixture.app.game.getState()})`);
+  assert(reached === true || reached === false, 'coarse bot run terminated');
 });
 
 test('mute button reflects persisted mute state at startup', () => {
