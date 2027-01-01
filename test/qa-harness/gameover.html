@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>River Run</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: #9fd9ef;
+      }
+
+      #scene {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      /* ---- Minimal white pills floating over the scene ---- */
+
+      .pill {
+        position: fixed;
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        padding: 0.4rem 0.8rem;
+        border: 0;
+        border-radius: 999px;
+        background: rgb(255 255 255 / 0.92);
+        color: #22313a;
+        box-shadow: 0 0.25rem 0.9rem rgb(0 0 0 / 0.16);
+        font-variant-numeric: tabular-nums;
+        user-select: none;
+      }
+
+      #score-pill {
+        top: 1rem;
+        left: 1rem;
+      }
+
+      #score-pill .pill-dot {
+        width: 0.7rem;
+        height: 0.7rem;
+        border-radius: 50%;
+        background: #35c07f;
+        box-shadow: inset 0 -0.1rem 0 rgb(0 0 0 / 0.15);
+      }
+
+      #score-pill #hud-score {
+        font-size: 0.95rem;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
+
+      #hearts-pill {
+        top: 1rem;
+        right: 1rem;
+        gap: 0.35rem;
+      }
+
+      #hearts-pill .heart {
+        width: 1.05rem;
+        height: 1.05rem;
+        color: #e5484d;
+        transition: color 160ms ease, opacity 160ms ease;
+      }
+
+      #hearts-pill .heart svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+        fill: currentColor;
+      }
+
+      /* One heart spent: hollow outline instead of the filled red. */
+      #hearts-pill .heart[data-lost="true"] {
+        color: #c9d3d9;
+        opacity: 0.55;
+      }
+
+      /* ---- Game-over card ---- */
+
+      #game-over-panel {
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        width: min(22rem, calc(100vw - 2rem));
+        padding: 1.4rem 1.5rem 1.5rem;
+        border-radius: 1.1rem;
+        background: rgb(255 255 255 / 0.96);
+        color: #22313a;
+        box-shadow: 0 1rem 3rem rgb(0 0 0 / 0.24);
+        transform: translate(-50%, -50%);
+        text-align: center;
+      }
+
+      #game-over-panel[hidden] { display: none; }
+
+      #game-over-panel h2 {
+        margin: 0 0 0.6rem;
+        font-size: 1.15rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      #final-score {
+        margin: 0 0 0.9rem;
+        font-size: 1.05rem;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* High-score table lives here now (the running HUD has none). */
+      #game-over-scores {
+        margin: 0 0 1.1rem;
+        padding: 0.7rem 0.9rem;
+        border-radius: 0.7rem;
+        background: rgb(34 49 58 / 0.06);
+        text-align: left;
+      }
+
+      #game-over-scores h3 {
+        margin: 0 0 0.4rem;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #5c6d77;
+      }
+
+      #score-list {
+        display: grid;
+        gap: 0.22rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #score-list li {
+        display: grid;
+        grid-template-columns: 1.5rem 1fr auto;
+        gap: 0.4rem;
+        align-items: baseline;
+        font-size: 0.82rem;
+      }
+
+      .score-rank { color: #8a99a3; }
+      .score-name { letter-spacing: 0.08em; font-weight: 600; }
+      .score-value { font-weight: 700; }
+
+      #initials-form {
+        display: grid;
+        gap: 0.6rem;
+      }
+
+      #initials-input {
+        width: 100%;
+        padding: 0.65rem;
+        border: 2px solid #2f9de0;
+        border-radius: 0.6rem;
+        background: #fff;
+        color: #22313a;
+        font: inherit;
+        letter-spacing: 0.35em;
+        text-align: center;
+        text-transform: uppercase;
+      }
+
+      #initials-input::placeholder { color: #a4b1ba; }
+
+      button {
+        padding: 0.65rem 0.9rem;
+        border: 0;
+        border-radius: 0.7rem;
+        background: #2f9de0;
+        color: #fff;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      button:hover { background: #4cb0ef; }
+      button:focus-visible, #initials-input:focus-visible, #mute-button:focus-visible {
+        outline: 3px solid #7ee5ff;
+        outline-offset: 2px;
+      }
+
+      /* ---- Sound control: minimal white circle ---- */
+
+      #mute-button {
+        position: fixed;
+        right: 1rem;
+        bottom: 1rem;
+        display: grid;
+        place-items: center;
+        width: 2.5rem;
+        height: 2.5rem;
+        padding: 0;
+        border-radius: 50%;
+        background: rgb(255 255 255 / 0.92);
+        color: #22313a;
+        box-shadow: 0 0.25rem 0.9rem rgb(0 0 0 / 0.16);
+      }
+
+      #mute-button:hover { background: #fff; }
+
+      #mute-button svg {
+        width: 1.25rem;
+        height: 1.25rem;
+        fill: currentColor;
+      }
+
+      /* Muted: gray the glyph and draw a strike line. */
+      #mute-button[aria-pressed="true"] { color: #9aa8b1; }
+      #mute-button .mute-slash { display: none; }
+      #mute-button[aria-pressed="true"] .mute-slash { display: block; }
+    </style>
+  </head>
+  <body>
+    <canvas id="scene" aria-label="River Run top-down 3D river scene"></canvas>
+
+    <!-- HUD: two minimal white pills. Captain wires score/heart events via
+         window.RiverHUD.setScore(score) and RiverHUD.setHearts(remaining). -->
+    <div id="hud" aria-hidden="false">
+      <div id="score-pill" class="pill" aria-label="Score">
+        <span class="pill-dot" aria-hidden="true"></span>
+        <span id="hud-score">0</span>
+      </div>
+      <div id="hearts-pill" class="pill" aria-label="Lives remaining">
+        <span class="heart" data-index="0" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.9-10-9.3C.4 8.6 2.3 4.9 5.8 4.9c2 0 3.4 1.1 4.2 2.4l2 3 2-3c.8-1.3 2.2-2.4 4.2-2.4 3.5 0 5.4 3.7 3.8 6.8C19.5 16.1 12 21 12 21z"/></svg></span>
+        <span class="heart" data-index="1" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.9-10-9.3C.4 8.6 2.3 4.9 5.8 4.9c2 0 3.4 1.1 4.2 2.4l2 3 2-3c.8-1.3 2.2-2.4 4.2-2.4 3.5 0 5.4 3.7 3.8 6.8C19.5 16.1 12 21 12 21z"/></svg></span>
+        <span class="heart" data-index="2" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.9-10-9.3C.4 8.6 2.3 4.9 5.8 4.9c2 0 3.4 1.1 4.2 2.4l2 3 2-3c.8-1.3 2.2-2.4 4.2-2.4 3.5 0 5.4 3.7 3.8 6.8C19.5 16.1 12 21 12 21z"/></svg></span>
+      </div>
+    </div>
+
+    <!-- Game-over screen: final score + the high-score table (moved out of
+         the running HUD) + initials entry. -->
+    <section id="game-over-panel" aria-labelledby="game-over-title" hidden>
+      <h2 id="game-over-title">Game Over</h2>
+      <p id="final-score">Score: 0</p>
+      <div id="game-over-scores" aria-label="High scores">
+        <h3>High Scores</h3>
+        <ol id="score-list"></ol>
+      </div>
+      <form id="initials-form">
+        <label for="initials-input">Enter initials</label>
+        <input id="initials-input" name="initials" maxlength="3" autocomplete="off" inputmode="text" placeholder="ABC" />
+        <button id="play-again" type="submit">Save &amp; Play Again</button>
+      </form>
+    </section>
+
+    <button id="mute-button" type="button" aria-pressed="false" aria-label="Toggle sound" title="Sound: on">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 9v6h4l5 4V5L8 9H4z"/>
+        <path class="mute-slash" d="M19.1 4.5 5.4 18.2l-1-1L18.1 3.5l1 1z"/>
+      </svg>
+    </button>
+
+    <script type="module" src="./src/app.js"></script>
+    <script type="module">
+      /**
+       * HUD presentation hooks (UI-artist owned). The Captain wires these
+       * from game events; they only touch DOM text/attributes and never the
+       * game state.
+       *
+       *   RiverHUD.setScore(score)       -> update the gem/score pill (number)
+       *   RiverHUD.setHearts(remaining)  -> light/dim the 3 hearts pill
+       */
+      const scoreNode = document.getElementById('hud-score');
+      const heartNodes = Array.from(document.querySelectorAll('#hearts-pill .heart'));
+
+      function setScore(score) {
+        if (!scoreNode) return;
+        const value = Number.isFinite(score) ? Math.floor(score) : 0;
+        scoreNode.textContent = String(value);
+      }
+
+      function setHearts(remaining) {
+        const live = Number.isFinite(remaining) ? Math.max(0, Math.floor(remaining)) : heartNodes.length;
+        heartNodes.forEach((node, index) => {
+          node.dataset.lost = index >= live ? 'true' : 'false';
+        });
+      }
+
+      window.RiverHUD = { setScore, setHearts };
+    </script>
+  <script>
+  // QA harness (visual-qa stage): game-over pose via the window.riverRun
+  // seam, then a frozen scene. Never ships.
+  (function () {
+    function key(type, k) {
+      document.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true }));
+    }
+    function waitForSeam() {
+      var rr = window.riverRun;
+      if (!(rr && rr.step && rr.game.getState())) {
+        setTimeout(waitForSeam, 25);
+        return;
+      }
+      // Drive downstream to just before the first obstacle group while
+      // steering to stay in the channel (soft walls keep the hull inside).
+      var plan = rr.course.getPlan();
+      var first = null;
+      for (var k = 0; k < plan.obstacles.length; k++) {
+        if (plan.obstacles[k].distance > 120) { first = plan.obstacles[k]; break; }
+      }
+      var target = first ? first.distance - 10 : 200;
+      for (var a = 0; rr.getDistanceMeters() < target && a < 20000; a++) {
+        var d = rr.getDistanceMeters();
+        var centre = plan.centrelineAt(d + 6);
+        var dx = centre - rr.ship.group.position.x;
+        key(dx > 0.25 ? 'keydown' : 'keyup', 'ArrowRight');
+        key(dx < -0.25 ? 'keydown' : 'keyup', 'ArrowLeft');
+        rr.step(0.05);
+      }
+      key('keyup', 'ArrowRight');
+      key('keyup', 'ArrowLeft');
+      // End the run exactly like the collision path does.
+      var score = Math.floor(rr.getDistanceMeters() / 10);
+      rr.game.gameOver();
+      var panel = document.getElementById('game-over-panel');
+      if (panel) panel.hidden = false;
+      var finalScore = document.getElementById('final-score');
+      if (finalScore) finalScore.textContent = 'Score: ' + score;
+      var list = document.getElementById('score-list');
+      if (list) {
+        list.innerHTML = '';
+        [
+          { name: 'ACE', score: 1820 }, { name: 'MIA', score: 940 },
+          { name: 'REX', score: 510 }, { name: 'LIO', score: 260 }
+        ].forEach(function (entry, index) {
+          var li = document.createElement('li');
+          var rank = document.createElement('span');
+          rank.className = 'score-rank';
+          rank.textContent = (index + 1) + '.';
+          var name = document.createElement('span');
+          name.className = 'score-name';
+          name.textContent = entry.name;
+          var value = document.createElement('span');
+          value.className = 'score-value';
+          value.textContent = String(entry.score);
+          li.append(rank, name, value);
+          list.appendChild(li);
+        });
+      }
+      window.RiverHUD.setScore(score);
+      window.RiverHUD.setHearts(0);
+      // Freeze: stop the live loop so the virtual-time budget cannot
+      // advance the simulation past the posed game-over frame.
+      rr.dispose();
+      document.title = 'QA:GAMEOVER:score=' + score;
+    }
+    if (document.readyState === 'complete' || document.readyState === 'interactive') {
+      setTimeout(waitForSeam, 100);
+    } else {
+      document.addEventListener('DOMContentLoaded', function () { setTimeout(waitForSeam, 100); });
+    }
+  })();
+</script>
+
+</body>
+</html>
