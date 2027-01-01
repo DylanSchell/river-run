@@ -260,47 +260,52 @@ export function createShip(THREE, options = {}) {
       uniform vec3 uFoamColor;
       varying vec2 vUv;
 
-      // Analytic cartoon wake: a chain of round foam blobs riding two lines
-      // that widen aft of the stern, plus churn right behind the transom.
-      // Fully analytic (no hash noise) so it renders identically on every
-      // GPU and can never fill the quad as a translucent rectangle.
+      // Sample-matched wake: two crisp narrow white trailing lines behind
+      // the boat, near-parallel with a slight aft spread, fading gently
+      // downstream. Fully analytic (no hash noise) so it renders identically
+      // on every GPU and can never fill the quad as a translucent rectangle.
       void main() {
-        // Map uv to plane-local coordinates: u in [-1.3, 1.3], v along the
-        // trail with 0 at the stern end and 1 at the far end.
-        float u = (vUv.x - 0.5) * 2.6;
+        // Map uv to plane-local coordinates: u in [-1.7, 1.7] across the
+        // quad, v along the trail with 0 at the stern end and 1 at the far
+        // end.
+        float u = (vUv.x - 0.5) * 3.4;
         float v = 1.0 - vUv.y;
 
-        // Two trail lines widening downstream.
-        float spread = 0.22 + v * 0.85;
+        // Two trail lines: clearly separated near-parallel lines with only
+        // a slight aft spread, so the pair reads as two distinct trails.
+        float spread = 0.42 + v * 0.18;
 
-        // Blob radius pulses along the trail so the foam reads as discrete
-        // bubbles travelling astern.
-        float pulse = 0.62 + 0.38 * sin(v * 22.0 - uTime * 5.0);
-        float radius = (0.16 + v * 0.10) * pulse;
-
+        // Thin crisp line: narrow half-width with a hard-edged falloff.
+        float halfWidth = 0.055 + v * 0.015;
         float distL = abs(u + spread);
         float distR = abs(u - spread);
-        float blobs = smoothstep(radius, radius * 0.35, min(distL, distR));
+        float line = smoothstep(halfWidth, halfWidth * 0.45, min(distL, distR));
 
-        // Churn patch hugging the stern.
-        float churn = smoothstep(0.55, 0.15, length(vec2(u * 0.9, (v - 0.05) * 2.2)));
+        // Tiny churn where the lines meet the stern.
+        float churn = smoothstep(0.30, 0.10, length(vec2(u * 0.9, (v - 0.02) * 3.0)));
 
         // Fade the trail out downstream and at the quad borders.
-        float fade = smoothstep(1.0, 0.35, v);
+        float fade = smoothstep(1.0, 0.25, v);
         float border = smoothstep(0.0, 0.05, vUv.x) * smoothstep(1.0, 0.95, vUv.x)
                      * smoothstep(0.0, 0.02, vUv.y) * smoothstep(1.0, 0.98, vUv.y);
 
-        float alpha = max(blobs * 0.95, churn * 0.7) * fade * border;
+        float alpha = max(line * 0.95, churn * 0.5) * fade * border;
         if (alpha < 0.01) discard;
         gl_FragColor = vec4(uFoamColor, alpha);
       }
     `
   });
 
-  const wakeGeometry = new THREE.PlaneGeometry(2.6, 7.5, 1, 1);
+  const wakeGeometry = new THREE.PlaneGeometry(3.4, 11.0, 1, 1);
   const wake = new THREE.Mesh(wakeGeometry, foamMaterial);
+  // The face/cheeks sit on the +z half of the deck, so +z is the boat's
+  // forward (bow-up-screen) direction; the stern is at -z. With
+  // rotation.x = -90deg the plane's uv.y=0 edge (shader v=1: far, faded end
+  // of the trail) maps to -z and uv.y=1 (shader v=0: stern churn) maps to
+  // +z... capture-verified: this orientation anchors the churn at the
+  // stern and streams the trails down-screen behind the boat.
   wake.rotation.x = -Math.PI / 2;
-  wake.position.set(0, 0.05, -6.4);
+  wake.position.set(0, 0.05, -8.4);
   wake.renderOrder = 2;
   group.add(wake);
 
@@ -438,8 +443,8 @@ export function createShip(THREE, options = {}) {
       foamMaterial.uniforms.uTime.value = t;
       bowFoamMaterial.uniforms.uTime.value = t;
       const wakeScaleZ = 0.75 + motion * 0.7;
-      wake.scale.set(0.9 + motion * 0.45, wakeScaleZ, 1);
-      wake.position.z = -2.9 - 3.75 * wakeScaleZ;
+      wake.scale.set(0.9 + motion * 0.3, wakeScaleZ, 1);
+      wake.position.z = -3.4 - 5.5 * wakeScaleZ;
       bowFoam.scale.setScalar(0.75 + motion * 0.8);
 
       // Stern rings spawn periodically and drift aft while expanding.
