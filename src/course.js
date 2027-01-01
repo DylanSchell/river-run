@@ -44,7 +44,7 @@
 export const DIFFICULTY_RAMP = Object.freeze({
   /** Density and gap width at the run start (0 m). */
   start: Object.freeze({
-    obstaclesPer100m: 1.4,
+    obstaclesPer100m: 0.0,
     gapWidthMeters: 9.0
   }),
   /** Density and gap width at the reference far distance (2 km). */
@@ -59,13 +59,10 @@ export const DIFFICULTY_RAMP = Object.freeze({
   /** Maximum lateral jump of the gap (relative to the centreline) between
    *  consecutive obstacle groups. */
   maxGapJumpMeters: 1.5,
-  /** Straight, obstacle-free, full-width fair-start zone for bots.
-   *  Iteration 5: shortened from 250 m so the first buoy groups appear in
-   *  the first minute of play (the sample shows buoys early); the zone is
-   *  still fully empty and straight for the bot crash test. */
-  fairStartEndMeters: 150,
+  /** Straight, obstacle-free, full-width fair-start zone for bots. */
+  fairStartEndMeters: 250,
   /** Meters over which the bend sway fades in after the fair start. */
-  bendFadeMeters: 120,
+  bendFadeMeters: 150,
   /** Cross-section spacing used for generation and fairness checks. */
   crossSectionSpacingMeters: 10
 });
@@ -116,11 +113,7 @@ export function difficultyAtDistance(distanceMeters, ramp) {
 
 /**
  * Obstacle spawn density (obstacle groups per meter) at a distance.
- * Iteration 5: a gentle early ramp (1.4 groups/100 m just past the fair
- * start) so buoys appear within the first ~30-40 s of play, climbing to
- * the documented 3 groups/100 m at 2 km. The fair-start zone itself stays
- * empty via the per-section skip in generateCoursePlan, independent of
- * this curve.
+ * 0 m -> 0 groups/100 m; 1 km -> 1.5; 2 km -> 3 groups/100 m.
  */
 export function obstacleDensityAtDistance(distanceMeters, ramp) {
   const progress = difficultyAtDistance(distanceMeters, ramp);
@@ -587,15 +580,11 @@ export function createCourse(THREE, options = {}) {
   buildBankField(-1);
   buildBankField(1);
 
-  // Contour STROKES + RINGS (iteration 5): the sample's signature snow
-  // marking is LONG CURVED contour lines sweeping across the banks (top-
-  // left and right of the frame), not just rings around clusters. Each
-  // seeded cluster centre still gets 2-4 thin nested rings, and each cell
-  // ALSO gets a long sweeping polyline stroke (flat tube of small
-  // cylinders following a gentle sine sweep in the ground plane) so the
-  // banks read with the sample's contour-line texture at every run
-  // distance. All deterministic, purely visual, sunk just under the snow
-  // so only their tops peek through.
+  // Contour RINGS: the sample's snow is marked with short CONCENTRIC ring
+  // outlines hugging the tree/house clusters in the ground plane — never
+  // long vertical lines. Each seeded cluster centre gets 2-4 thin closed
+  // torus rings at growing radii, sunk into the snow so only their tops
+  // peek through as thin terrain contours around the props.
   const contourRingGeometries = [];
   function addContourRings() {
     const ringCount = 150;
@@ -803,15 +792,11 @@ export function createCourse(THREE, options = {}) {
     }
   }
 
-  // River runs along -Z: downstream distance maps to negative Z.
-  function distanceToZ(distance) {
-    return -distance;
-  }
-
-  // Iteration 5: the buoys must READ at camera distance and pop against
-  // both the blue water and the white banks. Bodies are bigger and lifted
-  // slightly so their shading reads from the tilted camera, and the paints
-  // are brightened to vivid signal red/green.
+  // --- Obstacles: red/green buoys ------------------------------------------
+  // Pure visual swap on the EXISTING obstacle slots: one buoy per plan item,
+  // at the same position and rotation, with the same width/height envelope
+  // the old rock/log scale math produced. Collision comes from the plan
+  // items and is completely untouched.
   const buoyBodyGeometry = new THREE.SphereGeometry(1.05, 16, 12);
   const buoyCapGeometry = new THREE.CylinderGeometry(0.42, 0.54, 0.4, 10);
   const buoyRedMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.rock, roughness: 0.5, metalness: 0, emissive: 0x5a0f0c, emissiveIntensity: 0.55 });
@@ -830,11 +815,11 @@ export function createCourse(THREE, options = {}) {
   const obstacleMeshes = [];
   const gateMeshes = [];
 
-  // Every obstacle group is rendered — the adapter loops plan.obstacles in
-  // full (verified: one buoy mesh per plan item), so nothing in the visible
-  // window can be skipped. The only distance-based culling is Three's own
-  // per-mesh frustum culling, which the tilted camera widens, never
-  // narrows.
+  // River runs along -Z: downstream distance maps to negative Z.
+  function distanceToZ(distance) {
+    return -distance;
+  }
+
   for (const obstacleGroup of plan.obstacles) {
     for (const item of obstacleGroup.items) {
       const isRock = item.kind === 'rock';
@@ -846,8 +831,8 @@ export function createCourse(THREE, options = {}) {
       buoy.position.set(item.x, 0.5, distanceToZ(item.distance));
       buoy.rotation.y = item.rotation;
       // Round bodies with a small deterministic size variation, clearly
-      // visible from the top-down camera. Iteration 5: bigger base scale
-      // so buoys read at camera distance and at late-run framing.
+      // visible from the top-down camera. The sample buoys read as fat
+      // red/green dots with white caps, so the bodies are generous.
       const size = 1.5 + ((item.distance * 13 + (isRock ? 3 : 7)) % 5) * 0.1;
       buoy.scale.setScalar(size);
       buoy.userData.obstacle = item;
