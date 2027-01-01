@@ -672,7 +672,7 @@ export function createAudio(options = {}) {
     if (shouldSuppressRepeat(event, lastEventAt[event], now, minRepeatMs)) {
       return false;
     }
-    lastEventAt[event] = now;
+    lastEventAt[event] = { event: event, at: now };
 
     if (muted) {
       // Still advance loops cleanly; voice/synth are gated at the master gain.
