@@ -1,3 +1,7 @@
+# JSC syntax + logic validation — 2027-01-01T06:08:38Z
+# head: 327ec88 + working-tree integration rewrite
+
+## test/check-syntax.js
 PASS src/main.js
 PASS src/scene.js
 PASS src/water.js
@@ -7,5 +11,57 @@ PASS src/audio.js
 PASS src/scores.js
 PASS src/app.js
 PASS test/run.js
+PASS test/scores.run.js
+PASS test/integration.run.js
 PASS test/check-syntax.js
-10/10 authored JavaScript files parsed by JSC
+12/12 authored JavaScript files parsed by JSC
+
+## test/run.js
+PASS boot exposes boot and running states
+PASS lifecycle hooks fire in start, level, score-table order
+PASS score updates notify the score-table hook
+PASS game over emits the final lifecycle payload
+PASS restart resets the run and emits lifecycle hooks
+PASS invalid transitions leave state and hooks unchanged
+6/6 logic tests passed
+
+## test/scores.run.js
+PASS normalizeInitials uppercases, strips non-alphanumerics, caps length
+PASS normalizeInitials rejects invalid length options by falling back to 3
+PASS rankEntries sorts by score descending then name ascending
+PASS rankEntries tie-breaking is deterministic across equal scores
+PASS rankEntries keeps insertion order for fully equal entries
+PASS rankEntries drops invalid entries and assigns names to unnamed ones
+PASS createScoreStore defaults to a top-8 table
+PASS createScoreStore honors a configured limit
+PASS store.add validates name and score like Stage 0b
+PASS store.addInitials normalizes input and persists it
+PASS store.addInitials rejects input that normalizes to nothing
+PASS scores persist across reloads when the storage is shared
+PASS store.clear empties the table and the persisted payload
+PASS unavailable storage degrades to a working memory-only table
+PASS quota failures on write do not throw or corrupt the in-memory table
+PASS blocked getItem degrades to an empty table without throwing
+PASS corrupt JSON payload starts clean and is overwritten by the next write
+PASS wrong version or malformed payloads are treated as corrupt
+PASS stored entries with invalid scores are filtered on load
+PASS gameOverSummary reports rank, high score, and miss cases
+PASS score store drives the game-over hook like the app composition
+21/21 scores tests passed
+
+## test/integration.run.js
+PASS composition root loads audio and starts the run
+PASS start lifecycle emits state-correct audio events
+PASS score updates render the persistent table
+PASS bot survives the fair-start zone by following the centreline
+PASS course motion: obstacle groups scroll toward the ship
+PASS collision is reachable: a bot hugging the bank crashes on the first obstacle group
+PASS game over shows initials and records exactly one normalized entry
+PASS restart without initials records one default entry and resets run state
+PASS levels 2-9 fire in play and each has a committed voice line
+PASS kilometer voice events fire at 1, 2, and 3 km
+PASS mute button reflects persisted mute state at startup
+PASS mute toggle updates button and persists through audio module
+PASS course fair-start zone has no obstacles and ramps to 2 km
+PASS voice mappings remain state-correct for all required event classes
+14/14 integration tests passed

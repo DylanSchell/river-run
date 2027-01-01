@@ -34,7 +34,7 @@ function loadModule(path, names) {
 
 var gameStateModule = loadModule('src/main.js', ['GameState', 'createGame']);
 var scoresModule = loadModule('src/scores.js', ['createScoreStore', 'gameOverSummary']);
-var courseModule = loadModule('src/course.js', ['createCourse', 'generateCoursePlan', 'measureDensity', 'verifyCourseFairness']);
+var courseModule = loadModule('src/course.js', ['createCourse', 'generateCoursePlan', 'guaranteedGapAt', 'measureDensity', 'verifyCourseFairness']);
 var audioModule = loadModule('src/audio.js', ['createAudio', 'eventAllowedInState', 'resolveVoiceEvent']);
 var appModule = loadModule('src/app.js', ['start']);
 
@@ -46,6 +46,7 @@ var createCourse = courseModule.createCourse;
 var generateCoursePlan = courseModule.generateCoursePlan;
 var measureDensity = courseModule.measureDensity;
 var verifyCourseFairness = courseModule.verifyCourseFairness;
+var guaranteedGapAt = courseModule.guaranteedGapAt;
 var createAudio = audioModule.createAudio;
 var eventAllowedInState = audioModule.eventAllowedInState;
 var resolveVoiceEvent = audioModule.resolveVoiceEvent;
@@ -134,7 +135,7 @@ function createThreeStub() {
     getDelta() { this.elapsedTime += 0.1; return 0.1; }
   }
   class Object3D {
-    constructor() { this.children = []; this.position = new Vector3(); this.rotation = new Vector3(); this.userData = {}; }
+    constructor() { this.children = []; this.position = new Vector3(); this.rotation = new Vector3(); this.scale = new Vector3(1, 1, 1); this.userData = {}; }
     add(...items) { this.children.push(...items); return this; }
   }
   class Scene extends Object3D {}
@@ -179,17 +180,22 @@ function createAudioStub() {
     enableAutoUnlock() { this.unlockCalls += 1; return () => {}; },
     setEngineIntensity(value) { this.intensity.push(value); return true; },
     toggleMuted() { this.muted = !this.muted; return this.muted; },
+    isMuted() { return Boolean(this.muted); },
     dispose() {}
   };
 }
 
-function createCourseStub() {
-  const plan = generateCoursePlan({ lengthMeters: 2500 });
-  const group = new (function GroupStub() { this.children = []; this.add = function () {}; })();
+function createCourseStub(lengthMeters) {
+  const plan = generateCoursePlan({ lengthMeters: lengthMeters || 2500 });
+  const group = new (function GroupStub() {
+    this.children = [];
+    this.position = { x: 0, y: 0, z: 0 };
+    this.add = function () {};
+  })();
   return {
     group,
     getPlan() { return plan; },
-    getGapAt() { return { centreX: 0, width: 9 }; },
+    getGapAt(distanceMeters) { return guaranteedGapAt(plan, distanceMeters); },
     getGates() { return plan.gates; },
     getFairStartZone() { return { startMeters: 0, endMeters: plan.fairStartEndMeters }; },
     getFairnessReport() { return verifyCourseFairness(plan); },
@@ -210,11 +216,11 @@ function startApp(options) {
     createScene: () => ({ scene: new three.Scene(), camera: new three.Camera(), renderer: { render() {} } }),
     createWater: () => ({ mesh: new three.Mesh(), update() {}, dispose() {} }),
     createShip: () => ({ group: new three.Group(), update() {}, dispose() {} }),
-    createCourse: () => createCourseStub(),
+    createCourse: () => createCourseStub(options && options.courseLengthMeters),
     createAudio: () => audioStub,
     createScoreStore: (options && options.createScoreStore) || (() => createScoreStore({ storage: createMemoryStorage() }))
   });
-  return { app, documentNode, windowNode, audioStub };
+  return { app, documentNode, windowNode, audioStub, three };
 }
 
 test('composition root loads audio and starts the run', () => {
@@ -243,7 +249,116 @@ test('score updates render the persistent table', () => {
   equal(fixture.documentNode.nodes['#score-list'].children.length > 0, true);
 });
 
-test('game over shows initials and records normalized entry', () => {
+/**
+ * Drive the composition root until the run ends (collision or course end) or
+ * the step budget is exhausted. The stub clock advances 0.1 s per getDelta().
+ */
+function simulateUntil(fixture, predicate, maxSteps = 60000) {
+  for (let i = 0; i < maxSteps; i += 1) {
+    if (predicate()) return true;
+    fixture.app.step(0.1);
+  }
+  return predicate();
+}
+
+/** Steer the ship laterally (fake key state through the document listeners). */
+function steer(fixture, key) {
+  fixture.documentNode.dispatch('keydown', { key, target: { tagName: 'BODY' }, preventDefault() {} });
+}
+
+function releaseKey(fixture, key) {
+  fixture.documentNode.dispatch('keyup', { key, target: { tagName: 'BODY' } });
+}
+
+/**
+ * A gap-following bot with lookahead: it targets the guaranteed passable gap
+ * of the next obstacle group ahead (scanning the course plan), which is the
+ * seam the app uses to make the generated difficulty ramp playable. A
+ * lookahead of ~60 m gives the bot time to slide laterally before each group
+ * arrives at 8 m/s. Returns false if the run ends before the predicate.
+ */
+function simulateBotUntil(fixture, predicate, maxSteps = 60000) {
+  const plan = fixture.app.course.getPlan();
+  const lookahead = 60;
+  let direction = 0;
+  const setDirection = (next) => {
+    if (next === direction) return;
+    if (direction !== 0) releaseKey(fixture, direction < 0 ? 'ArrowLeft' : 'ArrowRight');
+    direction = next;
+    if (direction !== 0) steer(fixture, direction < 0 ? 'ArrowLeft' : 'ArrowRight');
+  };
+  for (let i = 0; i < maxSteps; i += 1) {
+    if (fixture.app.game.getState() !== GameState.Running) return false;
+    if (predicate()) return true;
+    const shipDistance = fixture.app.getDistanceMeters() + 6; // SHIP_COURSE_OFFSET
+    // Target the nearest group the ship is crossing or approaching within the
+    // lookahead; otherwise drift to the centreline of the current cross-section.
+    // The -3.5 lower bound keeps a group targeted for its whole collision band
+    // (the hull is +/-3.4 m around the cross-section), so the bot never abandons
+    // a gap while still inside it.
+    let targetX = plan.centrelineAt(shipDistance);
+    let bestDistance = Infinity;
+    for (const group of plan.obstacles) {
+      const delta = group.distance - shipDistance;
+      if (delta >= -3.5 && delta < lookahead && delta < bestDistance) {
+        bestDistance = delta;
+        targetX = group.gapCentre;
+      }
+    }
+    // Steer toward the target with a deadband of at least the per-frame lateral
+    // step (7 m/s * 0.1 s = 0.7 m), so the ship settles instead of oscillating
+    // across a deadband smaller than one step.
+    const shipX = fixture.app.ship.group.position.x;
+    const delta = targetX - shipX;
+    if (delta > 0.75) setDirection(1);
+    else if (delta < -0.75) setDirection(-1);
+    else setDirection(0);
+    fixture.app.step(0.1);
+  }
+  return false;
+}
+
+test('bot survives the fair-start zone by following the centreline', () => {
+  const fixture = startApp();
+  const zone = fixture.app.course.getFairStartZone();
+  // A centreline-following bot must pass the whole fair-start zone untouched.
+  const survived = simulateUntil(
+    fixture,
+    () => fixture.app.getDistanceMeters() >= zone.endMeters
+      || fixture.app.game.getState() === GameState.GameOver
+  );
+  equal(survived, true, 'bot should reach the end of the fair-start zone');
+  equal(fixture.app.getDistanceMeters() >= zone.endMeters, true, 'bot crossed the fair start');
+  equal(fixture.app.game.getState(), GameState.Running, 'bot still running after fair start');
+});
+
+test('course motion: obstacle groups scroll toward the ship', () => {
+  const fixture = startApp();
+  const zBefore = fixture.app.course.group.position.z;
+  fixture.app.step(0.1);
+  assert(fixture.app.course.group.position.z > zBefore, 'course must scroll downstream (+z) each running frame');
+  equal(fixture.app.getDistanceMeters() > 0, true, 'distance advances with the scroll');
+});
+
+test('collision is reachable: a bot hugging the bank crashes on the first obstacle group', () => {
+  const storage = createMemoryStorage();
+  const fixture = startApp({ createScoreStore: () => createScoreStore({ storage }) });
+  // Hold the right arrow: the ship rides the bank-clamped limit and meets the
+  // first obstacle group head-on.
+  steer(fixture, 'ArrowRight');
+  const crashed = simulateUntil(fixture, () => fixture.app.game.getState() === GameState.GameOver);
+  equal(crashed, true, 'bank-hugging run must end on an obstacle collision');
+  const names = fixture.audioStub.events.map((call) => call.event);
+  equal(names.indexOf('collision') >= 0, true, 'collision audio event fired');
+  equal(names.indexOf('game-over') >= 0, true, 'game-over voice event fired');
+  equal(fixture.app.game.getState(), GameState.GameOver);
+  equal(fixture.documentNode.nodes['#game-over-panel'].hidden, false);
+  const distance = fixture.app.getDistanceMeters();
+  assert(distance > fixture.app.course.getPlan().fairStartEndMeters, 'crash must happen past the fair start');
+  assert(distance < fixture.app.course.getPlan().lengthMeters, 'crash must happen before course end');
+});
+
+test('game over shows initials and records exactly one normalized entry', () => {
   const storage = createMemoryStorage();
   const fixture = startApp({ createScoreStore: () => createScoreStore({ storage }) });
   fixture.app.game.addScore(420);
@@ -253,12 +368,66 @@ test('game over shows initials and records normalized entry', () => {
   equal(fixture.documentNode.nodes['#final-score'].textContent, 'Score: 420');
   const names = fixture.audioStub.events.map((call) => call.event);
   equal(names.indexOf('game-over') >= 0, true);
-  equal(names.indexOf('new-high-score') >= 0, true);
+  // Nothing is persisted before the initials form is submitted.
+  equal(createScoreStore({ storage }).list().length, 0, 'no entry before initials saved');
   fixture.documentNode.nodes['#initials-input'].value = 'abc';
   fixture.documentNode.nodes['#initials-form'].dispatch('submit');
   const table = createScoreStore({ storage }).list();
+  equal(table.length, 1, 'exactly one entry after save');
   equal(table[0].name, 'ABC');
   equal(table[0].score, 420);
+});
+
+test('restart without initials records one default entry and resets run state', () => {
+  const storage = createMemoryStorage();
+  const fixture = startApp({ createScoreStore: () => createScoreStore({ storage }) });
+  fixture.app.game.addScore(420);
+  fixture.app.game.gameOver();
+  // Restart via the same path a browser uses: submit the initials form with
+  // empty input (the play-again button is type=submit, so it submits too).
+  fixture.documentNode.nodes['#initials-form'].dispatch('submit');
+  const table = createScoreStore({ storage }).list();
+  equal(table.length, 1, 'one default entry after unsaved restart');
+  equal(table[0].score, 420);
+  equal(table[0].name, 'RUNNER 1');
+  equal(fixture.app.game.getState(), GameState.Running);
+  equal(fixture.app.getDistanceMeters(), 0, 'distance reset on restart');
+  equal(fixture.app.game.getScore(), 0, 'score reset on restart');
+  equal(fixture.app.game.getLevel(), 1, 'level reset on restart');
+  equal(fixture.app.course.group.position.z, 0, 'course scroll reset on restart');
+});
+
+test('levels 2-9 fire in play and each has a committed voice line', () => {
+  const fixture = startApp({ courseLengthMeters: 3500 });
+  // The level voice set covers 1-9 and levels advance every 250 m, so level
+  // 9 fires at 2 km. A gap-following bot threads the ramped course there.
+  const reached = simulateBotUntil(fixture, () => fixture.app.game.getLevel() >= 9);
+  equal(reached, true, 'level 9 reached within a 2 km run');
+  const levelCalls = fixture.audioStub.events
+    .filter((call) => call.event === 'level')
+    .map((call) => call.payload.level);
+  for (let level = 2; level <= 9; level += 1) {
+    equal(levelCalls.indexOf(level) >= 0, true, `level ${level} voice event fired`);
+  }
+  equal(resolveVoiceEvent('level', { level: 9 }), 'level-9', 'level 9 has a committed voice line');
+});
+
+test('kilometer voice events fire at 1, 2, and 3 km', () => {
+  const fixture = startApp({ courseLengthMeters: 3500 });
+  const reached = simulateBotUntil(fixture, () => fixture.app.getDistanceMeters() >= 3000);
+  equal(reached, true, 'run reaches 3 km');
+  const kmCalls = fixture.audioStub.events
+    .filter((call) => call.event === 'kilometer')
+    .map((call) => call.payload.kilometer);
+  equal(kmCalls.join(','), '1,2,3', 'kilometer events in order');
+});
+
+test('mute button reflects persisted mute state at startup', () => {
+  const audioStub = createAudioStub();
+  audioStub.muted = true; // persisted mute state as the audio module would load it
+  const fixture = startApp({ audio: audioStub });
+  equal(fixture.documentNode.nodes['#mute-button'].textContent, 'Sound: off');
+  equal(fixture.documentNode.nodes['#mute-button'].getAttribute('aria-pressed'), 'true');
 });
 
 test('mute toggle updates button and persists through audio module', () => {

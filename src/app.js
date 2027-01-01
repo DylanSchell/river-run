@@ -1,3 +1,24 @@
+/**
+ * River Run browser composition root.
+ *
+ * It connects the validated specialist modules into a playable run:
+ *
+ *  - The ship advances downstream: the course group scrolls toward the ship
+ *    at the run speed, the ship steers laterally, and the top-down camera
+ *    eases after the ship.
+ *  - Collisions with obstacle groups end the run (the channel edges act as
+ *    soft walls that clamp the hull inside the river) and emit the
+ *    `collision` audio event before the game-over transition.
+ *  - Score, level, and kilometer voice events are derived from the distance
+ *    run; levels 1-9 match the committed level voice range.
+ *  - The finished score is persisted exactly once per run: either through the
+ *    arcade initials form or, when the run restarts without saving initials,
+ *    under a default RUNNER name. No duplicate entries are possible.
+ *
+ * `start` accepts injected dependencies so the same composition seam can be
+ * exercised headlessly without WebGL, WebAudio, or DOM implementations.
+ */
+
 import * as THREE from '../vendor/three/three.module.min.js';
 import { GameState, createGame } from './main.js';
 import { createScene } from './scene.js';
@@ -8,14 +29,26 @@ import { createAudio } from './audio.js';
 import { createScoreStore, gameOverSummary } from './scores.js';
 
 const METERS_PER_SCORE_UNIT = 10;
-const LEVEL_SCORE_STEP = 500;
+/** Levels advance every 250 m so levels 2-9 are all reachable in a run. */
+const LEVEL_DISTANCE_METERS = 250;
+/** The committed level voice set covers levels 1-9. */
+const MAX_LEVEL = 9;
 const BASE_SPEED_METERS_PER_SECOND = 8;
+const LATERAL_SPEED_METERS_PER_SECOND = 7;
+
+// Vessel footprint used for collision checks (ship.js hull is ~5.8 m long,
+// ~2.6 m wide).
+const SHIP_HALF_LENGTH = 2.9;
+const SHIP_HALF_WIDTH = 1.3;
+/** The ship holds a fixed world-z position; the course scrolls past it. */
+const SHIP_WORLD_Z = -6;
+/** Course distance of the ship's cross-section: d = travel - SHIP_WORLD_Z. */
+const SHIP_COURSE_OFFSET = -SHIP_WORLD_Z;
 
 /**
  * Browser composition root. It connects the validated specialist modules but
  * deliberately contains no gameplay, shader, asset-loading, or persistence
- * logic. `start` accepts injected dependencies so the same composition seam can
- * be exercised headlessly without WebGL, WebAudio, or DOM implementations.
+ * logic beyond the composition of those modules.
  */
 export function start(options = {}) {
   const runtime = options && typeof options === 'object' ? options : {};
@@ -29,18 +62,15 @@ export function start(options = {}) {
   const createCourseImpl = runtime.createCourse || createCourse;
   const createAudioImpl = runtime.createAudio || createAudio;
   const createScoreStoreImpl = runtime.createScoreStore || createScoreStore;
-  const now = typeof runtime.now === 'function' ? runtime.now : () => Date.now();
 
   const canvas = documentNode.querySelector('#scene');
   const status = documentNode.querySelector('#status');
-  const hud = documentNode.querySelector('#hud');
   const scorePanel = documentNode.querySelector('#score-panel');
   const scoreList = documentNode.querySelector('#score-list');
   const gameOverPanel = documentNode.querySelector('#game-over-panel');
   const finalScore = documentNode.querySelector('#final-score');
   const initialsForm = documentNode.querySelector('#initials-form');
   const initialsInput = documentNode.querySelector('#initials-input');
-  const playAgainButton = documentNode.querySelector('#play-again');
   const muteButton = documentNode.querySelector('#mute-button');
 
   const scoreStore = createScoreStoreImpl();
@@ -51,8 +81,17 @@ export function start(options = {}) {
   const audio = createAudioImpl({ volume: 0.6 });
   const audioEvents = [];
   const keyState = Object.create(null);
+  const plan = course.getPlan();
 
   view.scene.add(water.mesh, course.group, ship.group);
+
+  // The top-down camera keeps its fixed orientation and eases after the ship
+  // (scene.js owns the easing; the seam is optional on injected views).
+  if (typeof view.setFollowTarget === 'function') {
+    view.setFollowTarget(ship.group);
+  }
+
+  ship.group.position.z = SHIP_WORLD_Z;
 
   function emitAudio(event, payload = {}) {
     const call = { event, payload };
@@ -87,8 +126,8 @@ export function start(options = {}) {
 
   function setGameOverPanel(open, score = 0) {
     if (!gameOverPanel) return;
-    gameOverPanel.hidden = !open;
     gameOverPanel.classList.toggle('is-open', Boolean(open));
+    if (gameOverPanel) gameOverPanel.hidden = !open;
     if (open) {
       setText(finalScore, `Score: ${score}`);
       if (initialsInput) {
@@ -97,6 +136,9 @@ export function start(options = {}) {
       }
     }
   }
+
+  let pendingFinalScore = null;
+  let courseCompleted = false;
 
   const game = createGameImpl({
     onStart({ level, scoreTable: entries }) {
@@ -108,18 +150,23 @@ export function start(options = {}) {
       emitAudio('water-start', { state: GameState.Running });
     },
     onGameOver({ score, level }) {
+      // The score is NOT persisted here: it waits for the initials form (or a
+      // default name when the run restarts without saving initials). Exactly
+      // one entry per run is recorded, in recordFinalScore().
+      pendingFinalScore = { score, saved: false };
       const tableBefore = scoreStore.list();
-      const summary = gameOverSummary(tableBefore, score);
-      const tableAfter = summary.madeCut
-        ? scoreStore.add(`RUNNER ${tableBefore.length + 1}`, score)
-        : tableBefore;
 
-      setText(status, `Game over — score ${score}`);
-      renderScoreTable(tableAfter);
+      setText(
+        status,
+        courseCompleted
+          ? `Course complete — score ${score}`
+          : `Game over — score ${score}`
+      );
+      renderScoreTable(tableBefore);
       emitAudio('game-over', { score, level, state: GameState.GameOver });
-      if (summary.isNewHighScore) {
-        emitAudio('new-high-score', { score, level, state: GameState.GameOver });
-      }
+      // The high-score fanfare is emitted before the transition by
+      // emitEndOfRunAudio(), because 'new-high-score' is a gameplay-time
+      // event in the audio module's state guard.
       setGameOverPanel(true, score);
     },
     onLevel({ level }) {
@@ -134,36 +181,94 @@ export function start(options = {}) {
     }
   });
 
+  /**
+   * End-of-run audio, emitted while the run is still live so the audio
+   * module's state guards accept it. `collision` fires first, then the
+   * high-score fanfare when the run made the top of the table.
+   */
+  function emitEndOfRunAudio(collision, score) {
+    if (collision) {
+      emitAudio('collision', { state: GameState.Running, cause: collision });
+    }
+    const summary = gameOverSummary(scoreStore.list(), score);
+    if (summary.isNewHighScore) {
+      emitAudio('new-high-score', { state: GameState.Running, score });
+    }
+  }
+
   function beginRun() {
     game.start({ level: 1, scoreTable: scoreStore.list() });
     setText(status, `Level ${game.getLevel()} — run the river`);
   }
 
+  /**
+   * Persist the finished run exactly once. Arcade initials are preferred;
+   * empty/invalid input falls back to a default RUNNER name so a score is
+   * never lost and no second entry can ever be created.
+   */
+  function recordFinalScore(rawName) {
+    if (!pendingFinalScore || pendingFinalScore.saved) return null;
+    pendingFinalScore.saved = true;
+    const name = typeof rawName === 'string' ? rawName.trim() : '';
+    let table;
+    try {
+      table = name
+        ? scoreStore.addInitials(name, pendingFinalScore.score)
+        : scoreStore.add(`RUNNER ${scoreStore.list().length + 1}`, pendingFinalScore.score);
+    } catch (_error) {
+      pendingFinalScore.saved = false;
+      return null;
+    }
+    renderScoreTable(table);
+    return table;
+  }
+
+  function resetRunState() {
+    distanceMeters = 0;
+    nextKilometer = 1;
+    courseCompleted = false;
+    ship.group.position.x = 0;
+    ship.group.position.z = SHIP_WORLD_Z;
+    course.group.position.z = 0;
+    if (typeof view.update === 'function') view.update();
+  }
+
   function restartRun() {
     if (game.getState() !== GameState.GameOver) return;
-    game.restart({ level: game.getLevel(), scoreTable: scoreStore.list() });
+    // Persist the abandoned run under a default name before restarting, so
+    // the score is recorded exactly once no matter how the run ends.
+    recordFinalScore('');
+    resetRunState();
+    game.restart({ level: 1, scoreTable: scoreStore.list() });
   }
 
   function handleInitialsSubmit(event) {
     if (event && typeof event.preventDefault === 'function') event.preventDefault();
     if (game.getState() !== GameState.GameOver || !initialsInput) return;
-    const score = game.getScore();
-    try {
-      const table = scoreStore.addInitials(initialsInput.value, score);
-      renderScoreTable(table);
-      setGameOverPanel(false);
-      setText(status, `Initials saved — score ${score}`);
-    } catch (_error) {
+    // Invalid (or empty) input keeps the panel open and the score pending:
+    // the run is never restarted without recording, and retrying the form
+    // stays possible. The Enter/Space and play-again paths restart anyway,
+    // recording under a default name when initials were never given.
+    const saved = recordFinalScore(initialsInput.value);
+    if (!saved) {
       setText(status, 'Enter 1–3 letters or digits, then press Enter');
+      return;
+    }
+    setGameOverPanel(false);
+    restartRun();
+  }
+
+  function syncMuteButton() {
+    const muted = audio.isMuted();
+    if (muteButton) {
+      muteButton.textContent = muted ? 'Sound: off' : 'Sound: on';
+      muteButton.setAttribute('aria-pressed', muted ? 'true' : 'false');
     }
   }
 
   function toggleMute() {
     const muted = audio.toggleMuted();
-    if (muteButton) {
-      muteButton.textContent = muted ? 'Sound: off' : 'Sound: on';
-      muteButton.setAttribute('aria-pressed', muted ? 'true' : 'false');
-    }
+    syncMuteButton();
     return muted;
   }
 
@@ -191,50 +296,115 @@ export function start(options = {}) {
   if (initialsForm && typeof initialsForm.addEventListener === 'function') {
     initialsForm.addEventListener('submit', handleInitialsSubmit);
   }
-  if (playAgainButton && typeof playAgainButton.addEventListener === 'function') {
-    playAgainButton.addEventListener('click', restartRun);
-  }
+  // The play-again button is type=submit inside the initials form; the submit
+  // handler is the single path that saves and restarts, so no separate click
+  // listener is registered here (a click listener would double-fire).
   if (muteButton && typeof muteButton.addEventListener === 'function') {
     muteButton.addEventListener('click', toggleMute);
   }
 
   const clock = new sceneTHREE.Clock();
   let distanceMeters = 0;
-  let nextLevel = 2;
   let nextKilometer = 1;
   let running = true;
+  let simulatedSeconds = 0;
 
-  function animate() {
-    if (!running) return;
-    const deltaSeconds = clock.getDelta();
-    const elapsedSeconds = clock.elapsedTime;
+  /**
+   * Resolve obstacle collisions for the current frame.
+   *
+   * World-z bookkeeping: course.js places an obstacle at course-distance d
+   * on local z = -d, and the course group scrolls toward the ship with
+   * group.position.z = +travel. An obstacle's world z is therefore
+   * `travel - d`. The ship holds SHIP_WORLD_Z, so a group collides when its
+   * world-z band overlaps the hull and any item footprint overlaps the hull
+   * laterally. The channel edges are soft walls (the ship is clamped inside
+   * the channel every frame), so bank collisions cannot occur by design.
+   */
+  function resolveCollisions() {
+    const shipX = ship.group.position.x;
+    for (const group of plan.obstacles) {
+      const worldZ = course.group.position.z - group.distance;
+      if (worldZ < SHIP_WORLD_Z - SHIP_HALF_LENGTH - 0.5 || worldZ > SHIP_WORLD_Z + SHIP_HALF_LENGTH + 0.5) {
+        continue;
+      }
+      for (const item of group.items) {
+        if (Math.abs(item.x - shipX) < item.width / 2 + SHIP_HALF_WIDTH) {
+          return 'obstacle';
+        }
+      }
+    }
+    return null;
+  }
+
+  function frame(deltaSeconds) {
+    simulatedSeconds += deltaSeconds;
     const state = game.getState();
     const turn = (keyState.ArrowLeft || keyState.a || keyState.A ? -1 : 0)
       + (keyState.ArrowRight || keyState.d || keyState.D ? 1 : 0);
     const speed = keyState.ArrowUp || keyState.w || keyState.W ? 1 : 0.65;
 
-    water.update(elapsedSeconds);
-    ship.update(elapsedSeconds, { speed, turn });
-    course.update(elapsedSeconds);
+    water.update(simulatedSeconds);
+    ship.update(simulatedSeconds, { speed, turn });
 
     if (state === GameState.Running) {
-      distanceMeters += BASE_SPEED_METERS_PER_SECOND * speed * deltaSeconds;
+      // The ship's cross-section sits at course distance travel + 6; clamp it
+      // inside the channel there so the clamp matches the collision slice.
+      const shipCourseDistance = distanceMeters + SHIP_COURSE_OFFSET;
+      const centreline = plan.centrelineAt(shipCourseDistance);
+      const limit = plan.channelHalfWidthMeters - SHIP_HALF_WIDTH;
+      if (turn !== 0) {
+        ship.group.position.x += turn * LATERAL_SPEED_METERS_PER_SECOND * deltaSeconds;
+      }
+      ship.group.position.x = Math.min(
+        limit + centreline,
+        Math.max(-limit + centreline, ship.group.position.x)
+      );
+
+      // Downstream motion: the course scrolls at the run speed while the ship
+      // holds its world position, so obstacles visibly approach and the
+      // generated difficulty ramp (density, gap width, bends) is experienced.
+      const scrollMeters = BASE_SPEED_METERS_PER_SECOND * speed * deltaSeconds;
+      distanceMeters += scrollMeters;
+      course.group.position.z += scrollMeters;
+
       game.setScoreTable(scoreStore.list());
       const score = Math.floor(distanceMeters / METERS_PER_SCORE_UNIT);
       if (score > game.getScore()) game.addScore(score - game.getScore());
-      while (game.getLevel() + 1 <= nextLevel && game.getScore() >= (nextLevel - 1) * LEVEL_SCORE_STEP) {
-        game.setLevel(nextLevel);
-        nextLevel += 1;
+      setText(status, `Level ${game.getLevel()} — ${Math.floor(distanceMeters)} m`);
+
+      // Levels track distance so all nine committed level voice lines fire.
+      const levelFromDistance = Math.min(MAX_LEVEL, Math.floor(distanceMeters / LEVEL_DISTANCE_METERS) + 1);
+      if (levelFromDistance > game.getLevel()) {
+        game.setLevel(levelFromDistance);
       }
+
       while (Math.floor(distanceMeters / 1000) >= nextKilometer && nextKilometer <= 3) {
         emitAudio('kilometer', { kilometer: nextKilometer, state });
         nextKilometer += 1;
       }
       audio.setEngineIntensity(speed);
+
+      if (distanceMeters >= plan.lengthMeters) {
+        courseCompleted = true;
+        game.gameOver();
+      } else {
+        const collision = resolveCollisions();
+        if (collision) {
+          emitEndOfRunAudio(collision, game.getScore());
+          game.gameOver();
+        }
+      }
     }
 
+    course.update(simulatedSeconds);
     game.update(deltaSeconds);
+    if (typeof view.update === 'function') view.update();
     view.renderer.render(view.scene, view.camera);
+  }
+
+  function animate() {
+    if (!running) return;
+    frame(clock.getDelta());
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(animate);
   }
 
@@ -242,6 +412,7 @@ export function start(options = {}) {
   // suspended until the first user gesture, at which point auto-unlock runs.
   audio.load();
   audio.enableAutoUnlock(documentNode);
+  syncMuteButton();
   beginRun();
   animate();
 
@@ -250,11 +421,23 @@ export function start(options = {}) {
     windowNode.riverRun = Object.freeze({
       game, view, water, ship, course, audio, scoreStore,
       getDistanceMeters: () => distanceMeters,
-      getAudioEvents: () => audioEvents.slice()
+      getAudioEvents: () => audioEvents.slice(),
+      getPendingFinalScore: () => (pendingFinalScore ? { ...pendingFinalScore } : null),
+      getCourseCompleted: () => courseCompleted,
+      step: (deltaSeconds) => frame(deltaSeconds)
     });
   }
 
-  return { game, view, water, ship, course, audio, scoreStore, dispose() { running = false; } };
+  return {
+    game, view, water, ship, course, audio, scoreStore,
+    getDistanceMeters: () => distanceMeters,
+    getAudioEvents: () => audioEvents.slice(),
+    getPendingFinalScore: () => (pendingFinalScore ? { ...pendingFinalScore } : null),
+    getCourseCompleted: () => courseCompleted,
+    /** Advance exactly one simulation frame (headless harness seam). */
+    step: (deltaSeconds) => frame(deltaSeconds),
+    dispose() { running = false; }
+  };
 }
 
 if (typeof document !== 'undefined' && typeof window !== 'undefined') {
