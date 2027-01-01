@@ -71,14 +71,16 @@ void main() {
   float lateral = vR.x;
 
   // --- Soft longitudinal flow streaks (the sample's water texture). ---
-  // Stretched value noise: low frequency across, high frequency along, so
-  // the streaks run WITH the channel like the sample's pale flow lines.
-  float streakNoise = valueNoise(vec2(lateral * 34.0, courseZ * 0.10));
+  // Iteration 6: the sample's streaks follow the FLOW direction along the
+  // channel, so the noise is stretched hard along courseZ (low frequency
+  // across, high frequency along => long thin lines running downstream).
+  // The previous lateral*34 frequency made them read as vertical rain.
+  float streakNoise = valueNoise(vec2(lateral * 9.0, courseZ * 0.045));
   float streak = smoothstep(0.50, 0.82, streakNoise);
   vec3 base = mix(uWaterColor, vec3(0.92, 0.96, 1.0), streak * 0.22);
 
   // A second, sparser, slightly brighter streak layer for depth.
-  float streak2 = valueNoise(vec2(lateral * 20.0 + 7.3, courseZ * 0.05 + 2.1));
+  float streak2 = valueNoise(vec2(lateral * 6.0 + 7.3, courseZ * 0.028 + 2.1));
   base = mix(base, vec3(0.96, 0.98, 1.0), smoothstep(0.66, 0.90, streak2) * 0.15);
 
   // --- Sparse foam flecks drifting downstream. ---
@@ -276,6 +278,10 @@ export function createWater(THREE, options = {}) {
       const base = edge * stationCount * 2;
       for (let row = 0; row < stationCount - 1; row += 1) {
         const a = base + row * 2;
+        // Iteration 6: BOTH edges wind the same way so their computed
+        // normals both point +y. The right edge previously used the
+        // mirrored winding, giving it -y normals — the cause of the right
+        // bank's foam reading weaker than the left under the tilted camera.
         indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
       }
     }
@@ -287,6 +293,10 @@ export function createWater(THREE, options = {}) {
 
   const foamMaterial = new THREE.ShaderMaterial({
     transparent: true,
+    // Iteration 6: DoubleSide so BOTH shoreline strips shade identically
+    // no matter which way their quads wind — the right bank's foam used to
+    // read weaker because its strip's normals faced away from the camera.
+    side: THREE.DoubleSide,
     depthWrite: false,
     depthTest: false,
     uniforms: {

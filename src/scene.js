@@ -32,17 +32,17 @@ export function createScene(THREE, options = {}) {
   const viewHeight = options.viewHeight ?? 75;
   const followFactor = options.followFactor ?? 0.08;
 
-  // Top-down rig with a MODEST TILT (iteration 5): the sample camera looks
-  // down at ~78 degrees, not straight down, so the snow banks' props show
-  // side relief and the scene reads with depth. Orthographic projection is
-  // kept (framing/collision unaffected); the camera sits downstream (+z)
-  // of its look target so the view leans down-frame. The tilt is small
-  // enough that the ribbon stays fully readable and the direction gate
-  // (terrain top, wake bottom, bow up-screen) is preserved — verified in
+  // Top-down rig with a STRONGER TILT (iteration 6): the sample camera has
+  // a clearly angled view with visible depth/parallax (tree sides and cast
+  // shadows read). Orthographic projection is kept (framing/collision
+  // unaffected); the camera sits downstream (+z) of its look target so the
+  // view leans down-frame. TILT_OFFSET 50 over 120 m height ≈ 22.6° — the
+  // ribbon stays fully readable and the direction gate (terrain top, wake
+  // bottom, bow up-screen) is preserved; verified by projection math and
   // captures.
   const cameraPivot = new THREE.Group();
   cameraPivot.name = 'camera-rig';
-  const TILT_OFFSET = 26; // metres of downstream offset over 120 m height (~12 deg)
+  const TILT_OFFSET = 50; // metres of downstream offset over 120 m height (~22.6 deg)
   camera.position.set(0, 120, TILT_OFFSET);
   camera.lookAt(0, 0, 0);
   cameraPivot.add(camera);

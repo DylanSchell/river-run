@@ -558,12 +558,11 @@ export function createCourse(THREE, options = {}) {
       const b = a + 1;
       const c = a + 2;
       const d = a + 3;
-      // Wind so the top face points up (+y) toward the camera.
-      if (side > 0) {
-        indices.push(a, b, c, b, d, c);
-      } else {
-        indices.push(a, c, b, b, c, d);
-      }
+      // Wind so the top face points up (+y) toward the camera. Iteration 6:
+      // the RIGHT bank's winding was inverted (normals pointed -y), which
+      // made its shoreline foam shade/cull asymmetrically vs the left bank —
+      // both sides now wind identically upward.
+      indices.push(a, b, c, b, d, c);
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setIndex(indices);
@@ -619,36 +618,38 @@ export function createCourse(THREE, options = {}) {
   }
   addContourRings();
 
-  // Long sweeping contour STROKES: one per scatter column band, each a
-  // chain of short flat tube segments following a slow sine sweep in the
-  // ground plane. Denser than the rings and spread over the whole visible
-  // bank so they read at ANY run distance (the rings alone were sparse
-  // enough to miss CoS's late-run window).
+  // Long sweeping contour STROKES (iteration 6): the sample's contour
+  // lines sweep ACROSS the banks — roughly perpendicular to the channel,
+  // flowing in X with a gentle Z drift — like topographic lines crossing a
+  // slope. The previous version ran them ALONG Z, which read as vertical
+  // rain. Each stroke is a chain of short flat tube segments following a
+  // slow sine drift in Z as it crosses the bank in X.
   const contourStrokeGeometries = [];
   function addContourStrokes() {
     const strokeCount = 90;
     for (let i = 0; i < strokeCount; i += 1) {
       const side = i % 2 === 0 ? -1 : 1;
       const seed = (plan.seed ^ (0x5de5 ^ (i * 2246822519))) >>> 0;
-      const columnStep = Math.floor(hash01(seed) * 8);
-      const baseX = side * (visualHalfWidth + 8 + columnStep * 8.5 + (hash01(seed + 1) - 0.5) * 6);
-      const startZ = bankCenterZ + bankLength / 2 - hash01(seed + 2) * bankLength;
-      const lengthM = 26 + hash01(seed + 3) * 40;
-      const sweepAmp = 2.5 + hash01(seed + 4) * 4.5;
-      const sweepPhase = hash01(seed + 5) * Math.PI * 2;
-      const segments = 14;
-      const segLen = lengthM / segments;
+      // Start just outside the waterline so strokes hug the bank they
+      // cross, and sweep inward-to-outward (or outward-to-inward) in X.
+      const innerEdge = visualHalfWidth + 4;
+      const spanM = 26 + hash01(seed + 3) * 42;
+      const startX = side * (innerEdge + hash01(seed + 6) * 10);
+      const baseZ = bankCenterZ + bankLength / 2 - hash01(seed + 2) * bankLength;
+      const driftAmp = 3 + hash01(seed + 4) * 7;
+      const driftPhase = hash01(seed + 5) * Math.PI * 2;
+      const segments = 16;
+      const segLen = spanM / segments;
       for (let s = 0; s < segments; s += 1) {
         const t0 = s / segments;
         const t1 = (s + 1) / segments;
-        const x0 = baseX + Math.sin(t0 * Math.PI * 2 + sweepPhase) * sweepAmp;
-        const x1 = baseX + Math.sin(t1 * Math.PI * 2 + sweepPhase) * sweepAmp;
-        const z0 = startZ - t0 * lengthM;
-        const z1 = startZ - t1 * lengthM;
+        const x0 = startX + side * t0 * spanM;
+        const x1 = startX + side * t1 * spanM;
+        const z0 = baseZ + Math.sin(t0 * Math.PI * 1.6 + driftPhase) * driftAmp;
+        const z1 = baseZ + Math.sin(t1 * Math.PI * 1.6 + driftPhase) * driftAmp;
         const dx = x1 - x0;
         const dz = z1 - z0;
-        const segLength = Math.hypot(dx, dz);
-        const seg = new THREE.CylinderGeometry(0.14, 0.14, segLength * 1.06, 5);
+        const seg = new THREE.CylinderGeometry(0.14, 0.14, Math.hypot(dx, dz) * 1.06, 5);
         seg.rotateX(Math.PI / 2); // lay the cylinder along +z
         const mesh = new THREE.Mesh(seg, contourMaterial);
         mesh.position.set((x0 + x1) / 2, 0.27, (z0 + z1) / 2);
@@ -671,13 +672,17 @@ export function createCourse(THREE, options = {}) {
   const treeGeometry = new THREE.SphereGeometry(1, 14, 10);
   const treeMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0 });
   const treeShadeMaterial = new THREE.MeshStandardMaterial({ color: 0xe7eef7, roughness: 0.9, metalness: 0 });
-  const trunkGeometry = new THREE.CylinderGeometry(0.16, 0.22, 1.0, 6);
-  const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x8b8177, roughness: 0.9, metalness: 0 });
+  // Iteration 6: thinner, clearly darker trunks so every tree reads as an
+  // individual sphere-on-a-stem (the sample's signature), not a cloud.
+  const trunkGeometry = new THREE.CylinderGeometry(0.11, 0.16, 1.0, 6);
+  const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x6b6258, roughness: 0.9, metalness: 0 });
   const darkAccentMaterial = new THREE.MeshStandardMaterial({ color: 0x3c4653, roughness: 0.7, metalness: 0 });
-  const houseBodyGeometry = new THREE.BoxGeometry(1.7, 1.2, 1.5);
+  // Iteration 6: houses are unmistakable landmarks — larger white box, DARK
+  // pitched roof (near-slate so it reads from above), dark door.
+  const houseBodyGeometry = new THREE.BoxGeometry(2.6, 1.7, 2.2);
   const houseBodyMaterial = new THREE.MeshStandardMaterial({ color: 0xf7f3ea, roughness: 0.9, metalness: 0 });
-  const roofGeometry = new THREE.ConeGeometry(1.05, 0.7, 4);
-  const roofMaterial = new THREE.MeshStandardMaterial({ color: 0x5d6b7d, roughness: 0.85, metalness: 0 });
+  const roofGeometry = new THREE.ConeGeometry(1.75, 1.15, 4);
+  const roofMaterial = new THREE.MeshStandardMaterial({ color: 0x39424f, roughness: 0.85, metalness: 0 });
   const propGeometry = new THREE.BoxGeometry(0.35, 0.3, 0.35);
   const rockGeometry = new THREE.DodecahedronGeometry(0.55, 0);
   const rockMaterial = new THREE.MeshStandardMaterial({ color: 0x46515f, roughness: 0.8, metalness: 0 });
@@ -700,41 +705,41 @@ export function createCourse(THREE, options = {}) {
     group.add(shadow);
   }
 
-  const cellSize = 6;
+  const cellSize = 9;
   const cellsZ = Math.ceil(bankLength / cellSize);
   for (const side of [-1, 1]) {
     for (let row = 0; row < cellsZ; row += 1) {
-      for (let column = 0; column < 8; column += 1) {
+      for (let column = 0; column < 6; column += 1) {
         const cellSeed = (plan.seed ^ ((row * 73856093) >>> 0) ^ ((column * 19349663) >>> 0) ^ (side > 0 ? 0 : 0x51ab)) >>> 0;
         const roll = hash01(cellSeed);
-        const xJitter = (hash01(cellSeed + 1) - 0.5) * cellSize;
-        const zJitter = (hash01(cellSeed + 2) - 0.5) * cellSize;
+        const xJitter = (hash01(cellSeed + 1) - 0.5) * cellSize * 0.6;
+        const zJitter = (hash01(cellSeed + 2) - 0.5) * cellSize * 0.6;
         const z = bankCenterZ + bankLength / 2 - (row + 0.5) * cellSize + zJitter;
         // Density falls off gently away from the channel but stays dense.
         // The start offset clears the centreline's maximum bend (the inner
         // bank edge sways with centrelineAt), so no prop can land in water.
-        const x = side * (fieldInner + 9.5 + column * 8.5 + xJitter);
+        // Iteration 6: 10 m column spacing — dense like the sample, but
+        // each tree keeps its own crown and trunk visible.
+        const x = side * (fieldInner + 9 + column * 10 + xJitter);
 
-        if (roll < 0.60) {
-          // White sphere tree clusters (~60%): 2-4 upright trees, each a
-          // clearly visible dark trunk with a chunky sphere crown riding
-          // on top and a shaded under-lobe, so the silhouette reads as a
-          // TREE, not a cloud. Contact shadow grounds the whole cluster.
-          const blobs = 2 + Math.floor(hash01(cellSeed + 3) * 3);
-          addContactShadow(x, z + 0.4, 3.0 + hash01(cellSeed + 4) * 1.8);
+        if (roll < 0.68) {
+          // White sphere tree clusters (~68%): iteration 6 reads the sample
+          // as INDIVIDUAL spheres on visible thin trunks with generous
+          // spacing — 1-2 trees per cell (was 2-4 crowding into one mass),
+          // smaller crowns, thin dark trunks.
+          const blobs = 1 + Math.floor(hash01(cellSeed + 3) * 2);
           for (let blob = 0; blob < blobs; blob += 1) {
-            const radius = 1.3 + hash01(cellSeed + 10 + blob * 7) * 1.4;
-            // Blobs sit further apart so each sphere crown reads as its
-            // OWN tree instead of melting into one cloud-like mass.
-            const blobX = x + (hash01(cellSeed + 30 + blob * 3) - 0.5) * 6.0;
-            const blobZ = z + (hash01(cellSeed + 40 + blob * 5) - 0.5) * 6.0;
-            addContactShadow(blobX, blobZ + 0.3, radius * 1.15);
-            // Visible trunk: taller than before and darker, and the crown
-            // is offset off-axis so the trunk peeks out beside it from the
-            // top-down camera (a centred crown would hide the trunk).
-            const trunkHeight = 0.9 + radius * 0.5;
+            const radius = 1.1 + hash01(cellSeed + 10 + blob * 7) * 1.0;
+            // Generous spread: each crown sits well clear of its neighbour
+            // so the gaps between trees read against the snow.
+            const blobX = x + (hash01(cellSeed + 30 + blob * 3) - 0.5) * 7.0;
+            const blobZ = z + (hash01(cellSeed + 40 + blob * 5) - 0.5) * 7.0;
+            addContactShadow(blobX, blobZ + 0.3, radius * 1.05);
+            // Visible trunk: thin and dark, tall enough that the crown
+            // rides clearly above the snow.
+            const trunkHeight = 1.1 + radius * 0.55;
             const leanA = hash01(cellSeed + 50 + blob * 11) * Math.PI * 2;
-            const lean = radius * 0.55;
+            const lean = radius * 0.4;
             const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
             trunk.position.set(blobX, 0.3 + trunkHeight * 0.5, blobZ);
             trunk.scale.set(1, trunkHeight, 1);
@@ -746,27 +751,27 @@ export function createCourse(THREE, options = {}) {
             under.scale.setScalar(radius * 0.96);
             group.add(under);
             const crown = new THREE.Mesh(treeGeometry, treeMaterial);
-            crown.position.set(blobX + Math.cos(leanA) * lean, 0.75 + radius * 0.72, blobZ + Math.sin(leanA) * lean);
-            crown.scale.setScalar(radius * 0.88);
+            crown.position.set(blobX + Math.cos(leanA) * lean, 0.8 + radius * 0.78, blobZ + Math.sin(leanA) * lean);
+            crown.scale.setScalar(radius * 0.8);
             crown.castShadow = true;
             group.add(crown);
           }
-        } else if (roll < 0.75) {
-          // Tiny white houses (~15%): white box body, dark pitched roof,
-          // and a small dark door/window accent so they read at distance.
+        } else if (roll < 0.80) {
+          // Houses (~15%): unmistakable white box + dark pitched roof +
+          // dark door, larger than before so they read as landmarks.
           const house = new THREE.Group();
           const body = new THREE.Mesh(houseBodyGeometry, houseBodyMaterial);
-          body.position.y = 0.6;
+          body.position.y = 0.85;
           const roof = new THREE.Mesh(roofGeometry, roofMaterial);
-          roof.position.y = 1.6;
+          roof.position.y = 2.25;
           roof.rotation.y = Math.PI / 4;
           const door = new THREE.Mesh(propGeometry, darkAccentMaterial);
-          door.scale.set(1.1, 2.2, 0.5);
-          door.position.set(0, 0.55, 0.76);
+          door.scale.set(1.4, 2.6, 0.5);
+          door.position.set(0, 0.75, 1.12);
           house.add(body, roof, door);
           house.position.set(x, 0.3, z);
           house.rotation.y = hash01(cellSeed + 7) * Math.PI;
-          addContactShadow(x, z, 1.7);
+          addContactShadow(x, z, 2.4);
           body.castShadow = true;
           roof.castShadow = true;
           group.add(house);
