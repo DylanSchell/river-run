@@ -484,14 +484,16 @@ export function createCourse(THREE, options = {}) {
   // comfortably past the frame edge on any reasonable aspect.
   const fieldHalfWidth = 70;
 
-  // Bright high-key snow, warmed one step (iteration 4): the sample snow
-  // reads warm white, not icy blue-white.
+  // Bright high-key snow, iteration 8: the sample's banks read BRIGHT
+  // WHITE / very light cool grey on BOTH banks — the shaded bank no longer
+  // sinks into bluish-grey. A faint cool-white emissive lift raises the
+  // shadow side without flattening the lit side.
   const snowMaterial = new THREE.MeshStandardMaterial({
-    color: options.bankColor ?? 0xfaf5ec,
+    color: options.bankColor ?? 0xfbf8f2,
     roughness: 0.95,
     metalness: 0,
-    emissive: 0x000000,
-    emissiveIntensity: 0
+    emissive: 0xdde6f2,
+    emissiveIntensity: 0.32
   });
   const contourMaterial = new THREE.MeshStandardMaterial({
     color: 0xbcc3cd,
@@ -670,11 +672,10 @@ export function createCourse(THREE, options = {}) {
   // field is dense, varied, and stable without storing a walk.
   const treeGeometry = new THREE.SphereGeometry(1, 14, 10);
   const treeMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0 });
-  const treeShadeMaterial = new THREE.MeshStandardMaterial({ color: 0xe7eef7, roughness: 0.9, metalness: 0 });
-  // Iteration 6: thinner, clearly darker trunks so every tree reads as an
-  // individual sphere-on-a-stem (the sample's signature), not a cloud.
-  const trunkGeometry = new THREE.CylinderGeometry(0.11, 0.16, 1.0, 6);
-  const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x6b6258, roughness: 0.9, metalness: 0 });
+  const treeShadeMaterial = new THREE.MeshStandardMaterial({ color: 0xeef3f9, roughness: 0.9, metalness: 0 });
+  // Iteration 8: the sample's trees are PLAIN WHITE SPHERES sitting on the
+  // snow — soft 3D shading, contact shadow, NO visible trunks, no
+  // lollipop sticks. Trunk geometry is gone entirely (deleted, not hidden).
   const darkAccentMaterial = new THREE.MeshStandardMaterial({ color: 0x3c4653, roughness: 0.7, metalness: 0 });
   // Iteration 6: houses are unmistakable landmarks — larger white box, DARK
   // pitched roof (near-slate so it reads from above), dark door.
@@ -722,43 +723,26 @@ export function createCourse(THREE, options = {}) {
         const x = side * (fieldInner + 9 + column * 10 + xJitter);
 
         if (roll < 0.68) {
-          // White sphere tree clusters (~68%): iteration 7 reads the sample
-          // as TREES — canopy silhouette plus visible trunk at the angled
-          // camera. Crowns ride HIGH on longer trunks (the trunk stays
-          // visible beside/below the crown even at 30 deg tilt), crowns are
-          // slightly squashed so their silhouette reads, and crown sizes
-          // vary widely. Some clusters hug the waterline column.
+          // White sphere tree clusters (~68%): iteration 8 — the sample's
+          // trees are PLAIN WHITE SPHERES resting on the snow (soft shading
+          // + contact shadow), no trunks, no lollipops. Radius varies wide
+          // (0.8-2.5) and spheres sit so their bottoms just overlap the
+          // snow. Some clusters hug the waterline column (column 0 band).
           const blobs = 1 + Math.floor(hash01(cellSeed + 3) * 2);
           for (let blob = 0; blob < blobs; blob += 1) {
-            // Wide size variety: small saplings up to big crowns.
-            const radius = 0.8 + hash01(cellSeed + 10 + blob * 7) * 1.5;
-            // Generous spread: each crown sits well clear of its neighbour
-            // so the gaps between trees read against the snow.
+            // Wide size variety: small spheres up to big ones.
+            const radius = 0.8 + hash01(cellSeed + 10 + blob * 7) * 1.7;
+            // Generous spread: each sphere sits clear of its neighbour so
+            // the gaps read against the snow.
             const blobX = x + (hash01(cellSeed + 30 + blob * 3) - 0.5) * 7.0;
             const blobZ = z + (hash01(cellSeed + 40 + blob * 5) - 0.5) * 7.0;
-            addContactShadow(blobX, blobZ + 0.3, radius * 1.05);
-            // LONG visible trunk: tall enough that trunk + canopy separate
-            // visually at this tilt, like the sample's stem-top spheres.
-            const trunkHeight = 2.2 + radius * 0.9;
-            const leanA = hash01(cellSeed + 50 + blob * 11) * Math.PI * 2;
-            const lean = radius * 0.3;
-            const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
-            trunk.position.set(blobX, 0.3 + trunkHeight * 0.5, blobZ);
-            trunk.scale.set(1, trunkHeight, 1);
-            group.add(trunk);
-            // Shaded under-lobe: a slightly darker squashed sphere peeking
-            // out from under the crown gives it a crisp shaded bottom edge.
-            const under = new THREE.Mesh(treeGeometry, treeShadeMaterial);
-            under.position.set(blobX + Math.cos(leanA) * lean, 0.3 + trunkHeight + radius * 0.42, blobZ + Math.sin(leanA) * lean);
-            under.scale.set(radius * 0.96, radius * 0.78, radius * 0.96);
-            group.add(under);
-            const crown = new THREE.Mesh(treeGeometry, treeMaterial);
-            crown.position.set(blobX + Math.cos(leanA) * lean, 0.3 + trunkHeight + radius * 0.55, blobZ + Math.sin(leanA) * lean);
-            // Squashed crown: wider than tall so the silhouette reads as a
-            // canopy instead of a ball from the angled camera.
-            crown.scale.set(radius, radius * 0.72, radius);
-            crown.castShadow = true;
-            group.add(crown);
+            addContactShadow(blobX, blobZ + 0.2, radius * 1.05);
+            const sphere = new THREE.Mesh(treeGeometry, treeMaterial);
+            // Bottom touches/just overlaps the snow surface (bank top ~0.3).
+            sphere.position.set(blobX, 0.3 + radius * 0.88, blobZ);
+            sphere.scale.setScalar(radius);
+            sphere.castShadow = true;
+            group.add(sphere);
           }
         } else if (roll < 0.80) {
           // Houses (~15%): unmistakable white box + dark pitched roof +
@@ -811,18 +795,14 @@ export function createCourse(THREE, options = {}) {
             const bz = z + (hash01(bandSeed + 2 + k * 5) - 0.5) * cellSize * 0.8;
             const pick = hash01(bandSeed + 3 + k * 5);
             if (pick < 0.55) {
-              // Small white sphere on a short trunk — a young tree.
+              // Small plain white sphere — a young tree, bottom on the snow
+              // (iteration 8: spheres/rocks only, no stick-trees in the band).
               const r2 = 0.45 + hash01(bandSeed + 4 + k * 5) * 0.5;
-              const th = 1.0 + r2 * 0.8;
-              const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
-              trunk.position.set(bx, 0.3 + th * 0.5, bz);
-              trunk.scale.set(0.8, th, 0.8);
-              group.add(trunk);
-              const crown = new THREE.Mesh(treeGeometry, treeMaterial);
-              crown.position.set(bx, 0.3 + th + r2 * 0.45, bz);
-              crown.scale.set(r2, r2 * 0.75, r2);
-              crown.castShadow = true;
-              group.add(crown);
+              const sphere = new THREE.Mesh(treeGeometry, treeMaterial);
+              sphere.position.set(bx, 0.3 + r2 * 0.88, bz);
+              sphere.scale.setScalar(r2);
+              sphere.castShadow = true;
+              group.add(sphere);
               addContactShadow(bx, bz, r2 * 1.1);
             } else if (pick < 0.85) {
               // Small dark rock.
@@ -853,8 +833,14 @@ export function createCourse(THREE, options = {}) {
   // items and is completely untouched.
   const buoyBodyGeometry = new THREE.SphereGeometry(1.05, 16, 12);
   const buoyCapGeometry = new THREE.CylinderGeometry(0.42, 0.54, 0.4, 10);
+  // Iteration 8: the sample's buoys carry a lighter RING highlight on top.
+  // Same silhouette for red and green; only the fill colour differs. Pure
+  // visual — placement and collision come from the plan items, untouched.
+  const buoyRingGeometry = new THREE.TorusGeometry(0.62, 0.13, 8, 20);
   const buoyRedMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.rock, roughness: 0.5, metalness: 0, emissive: 0x5a0f0c, emissiveIntensity: 0.55 });
   const buoyGreenMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.log, roughness: 0.5, metalness: 0, emissive: 0x0c4a1e, emissiveIntensity: 0.55 });
+  const buoyRedRingMaterial = new THREE.MeshStandardMaterial({ color: 0xffb3ab, roughness: 0.6, metalness: 0, emissive: 0x7a2a24, emissiveIntensity: 0.5 });
+  const buoyGreenRingMaterial = new THREE.MeshStandardMaterial({ color: 0xa9f0bc, roughness: 0.6, metalness: 0, emissive: 0x1e6a34, emissiveIntensity: 0.5 });
   const whitePropMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.cap, roughness: 0.8, metalness: 0 });
   const whiteRockGeometry = new THREE.DodecahedronGeometry(0.5, 0);
   const gateMaterial = new THREE.MeshStandardMaterial({
@@ -881,7 +867,14 @@ export function createCourse(THREE, options = {}) {
       const body = new THREE.Mesh(buoyBodyGeometry, isRock ? buoyRedMaterial : buoyGreenMaterial);
       const cap = new THREE.Mesh(buoyCapGeometry, whitePropMaterial);
       cap.position.y = 0.78;
-      buoy.add(body, cap);
+      // Lighter ring highlight around the cap, like the sample buoys.
+      const ring = new THREE.Mesh(
+        buoyRingGeometry,
+        isRock ? buoyRedRingMaterial : buoyGreenRingMaterial
+      );
+      ring.position.y = 0.72;
+      ring.rotation.x = Math.PI / 2;
+      buoy.add(body, cap, ring);
       buoy.position.set(item.x, 0.5, distanceToZ(item.distance));
       buoy.rotation.y = item.rotation;
       // Round bodies with a small deterministic size variation, clearly
@@ -963,8 +956,6 @@ export function createCourse(THREE, options = {}) {
       treeGeometry.dispose();
       treeMaterial.dispose();
       treeShadeMaterial.dispose();
-      trunkGeometry.dispose();
-      trunkMaterial.dispose();
       darkAccentMaterial.dispose();
       houseBodyGeometry.dispose();
       houseBodyMaterial.dispose();
@@ -978,6 +969,9 @@ export function createCourse(THREE, options = {}) {
       contactShadowMaterial.dispose();
       buoyBodyGeometry.dispose();
       buoyCapGeometry.dispose();
+      buoyRingGeometry.dispose();
+      buoyRedRingMaterial.dispose();
+      buoyGreenRingMaterial.dispose();
       buoyRedMaterial.dispose();
       buoyGreenMaterial.dispose();
       whitePropMaterial.dispose();

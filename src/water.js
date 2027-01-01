@@ -77,11 +77,13 @@ void main() {
   // The previous lateral*34 frequency made them read as vertical rain.
   float streakNoise = valueNoise(vec2(lateral * 9.0, courseZ * 0.045));
   float streak = smoothstep(0.50, 0.82, streakNoise);
-  vec3 base = mix(uWaterColor, vec3(0.92, 0.96, 1.0), streak * 0.22);
+  // Iteration 8: stronger streak contrast — the sample's flow lines read
+  // clearly against the blue (was 0.22 / 0.15).
+  vec3 base = mix(uWaterColor, vec3(0.92, 0.96, 1.0), streak * 0.30);
 
   // A second, sparser, slightly brighter streak layer for depth.
   float streak2 = valueNoise(vec2(lateral * 6.0 + 7.3, courseZ * 0.028 + 2.1));
-  base = mix(base, vec3(0.96, 0.98, 1.0), smoothstep(0.66, 0.90, streak2) * 0.15);
+  base = mix(base, vec3(0.96, 0.98, 1.0), smoothstep(0.66, 0.90, streak2) * 0.20);
 
   // --- Sparse foam flecks drifting downstream. ---
   vec2 fleckCell = vec2(lateral * 38.0, courseZ * 0.75);
@@ -250,7 +252,10 @@ export function createWater(THREE, options = {}) {
       // mid-water at RGB(79,149,253) — a DISTINCTLY blue medium cornflower,
       // clearly readable as water against the white banks. Iteration 4's
       // 0xa9c6f5 was over-corrected to nearly white.
-      uWaterColor: { value: new THREE.Color(options.waterColor ?? 0x4f95fd) }
+      // Iteration 8: the sample's blue is slightly DEEPER and more saturated
+      // than iteration 5's pixel-matched tone (captured frames read a touch
+      // pale), nudged one step toward the sample's richer channel blue.
+      uWaterColor: { value: new THREE.Color(options.waterColor ?? 0x4388f2) }
     },
     vertexShader: RIVER_VERTEX_SHADER,
     fragmentShader: RIVER_FRAGMENT_SHADER

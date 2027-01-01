@@ -38,14 +38,15 @@ export function createScene(THREE, options = {}) {
   const followFactor = options.followFactor ?? 0.08;
   const cameraDistance = options.cameraDistance ?? 235;
 
-  // Top-down rig with a STRONG PERSPECTIVE TILT (iteration 7): ~30 degrees
-  // off vertical, far enough that tree sides, bank edges, and shadow
-  // directions read with parallax like the sample. The camera sits
-  // downstream (+z) of its look target so the view leans down-frame; the
-  // direction gate (terrain top, wake bottom, bow up-screen) is preserved.
+  // Top-down rig with a STRONG PERSPECTIVE TILT (iteration 8): 40 degrees
+  // off vertical — the sample shows the river visibly narrowing toward the
+  // top, object SIDES, and receding bank edges, which 30 deg did not
+  // deliver. The camera sits downstream (+z) of its look target so the view
+  // leans down-frame; the direction gate (terrain top, wake bottom, bow
+  // up-screen) is preserved and re-verified by projection math + captures.
   const cameraPivot = new THREE.Group();
   cameraPivot.name = 'camera-rig';
-  const tiltRad = (30 * Math.PI) / 180;
+  const tiltRad = (40 * Math.PI) / 180;
   camera.position.set(0, cameraDistance * Math.cos(tiltRad), cameraDistance * Math.sin(tiltRad));
   camera.lookAt(0, 0, 0);
   cameraPivot.add(camera);
