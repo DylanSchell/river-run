@@ -1,65 +1,464 @@
 /**
- * Visually usable placeholder ship for Stage 0b.
+ * Stage 1 cartoon river launch.
  *
- * The group is intentionally built from primitive geometry so the scene is
- * legible before Stage 1 introduces a produced vessel asset.
+ * The public `createShip(THREE, options)` seam is unchanged from the Stage 0b
+ * placeholder: the module still returns `{ group, update, dispose }`, and
+ * `update(elapsedSeconds)` keeps working with a single argument (gentle idle
+ * bobbing only). Stage 1 adds optional steering response through a second
+ * `controls` argument — `{ speed, turn }` in roughly -1..1 units — which the
+ * game loop can pass without any breaking change:
+ *
+ *   ship.update(elapsedSeconds, { speed: 0.8, turn: -0.4 });
+ *
+ * The vessel, its wake trail, and its bow foam are all procedural Three.js
+ * primitives and shaders; nothing is loaded at runtime.
  */
+
+const OUTLINE_COLOR = 0x17303f;
+
+function createToonOutlineMaterial(THREE) {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      uThickness: { value: 0.045 },
+      uColor: { value: new THREE.Color(OUTLINE_COLOR) }
+    },
+    vertexShader: /* glsl */ `
+      uniform float uThickness;
+      void main() {
+        vec3 displaced = position + normal * uThickness;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      void main() {
+        gl_FragColor = vec4(uColor, 1.0);
+      }
+    `
+  });
+}
+
+function addOutline(THREE, mesh, outlineMaterial) {
+  const outline = new THREE.Mesh(mesh.geometry, outlineMaterial);
+  outline.scale.copy(mesh.scale).multiplyScalar(1.0);
+  outline.position.copy(mesh.position);
+  outline.rotation.copy(mesh.rotation);
+  outline.renderOrder = -1;
+  mesh.userData.outline = outline;
+  return outline;
+}
+
 export function createShip(THREE, options = {}) {
   const group = new THREE.Group();
-  group.name = 'placeholder-ship';
-  group.userData.stage = '0b';
+  group.name = 'stage1-launch';
+  group.userData.stage = '1';
 
+  const basePosition = new THREE.Vector3(
+    options.x ?? 0,
+    options.y ?? 0.0,
+    options.z ?? 4
+  );
+  group.position.copy(basePosition);
+  group.rotation.y = options.rotationY ?? 0;
+
+  // --- Materials ----------------------------------------------------------
   const hullMaterial = new THREE.MeshStandardMaterial({
-    color: options.hullColor ?? 0xf4f1e8,
-    roughness: 0.45,
-    metalness: 0.05
+    color: options.hullColor ?? 0xc8542f,
+    roughness: 0.55,
+    metalness: 0.04,
+    flatShading: true
   });
   const deckMaterial = new THREE.MeshStandardMaterial({
-    color: options.deckColor ?? 0xd84b35,
-    roughness: 0.55,
-    metalness: 0.02
+    color: options.deckColor ?? 0xe8b25f,
+    roughness: 0.7,
+    metalness: 0.02,
+    flatShading: true
   });
   const cabinMaterial = new THREE.MeshStandardMaterial({
-    color: options.cabinColor ?? 0x20384a,
-    roughness: 0.25,
-    metalness: 0.2
+    color: options.cabinColor ?? 0xf3ead6,
+    roughness: 0.6,
+    metalness: 0.02,
+    flatShading: true
+  });
+  const trimMaterial = new THREE.MeshStandardMaterial({
+    color: options.trimColor ?? 0x2c4a5e,
+    roughness: 0.5,
+    metalness: 0.1,
+    flatShading: true
+  });
+  const accentMaterial = new THREE.MeshStandardMaterial({
+    color: options.accentColor ?? 0xf2c230,
+    roughness: 0.5,
+    metalness: 0.08,
+    flatShading: true
+  });
+  const flagMaterial = new THREE.MeshBasicMaterial({
+    color: options.flagColor ?? 0xe2483d,
+    side: THREE.DoubleSide
   });
 
-  const hullGeometry = new THREE.ConeGeometry(1.25, 5.4, 4);
-  const hull = new THREE.Mesh(hullGeometry, hullMaterial);
-  hull.rotation.x = Math.PI / 2;
-  hull.rotation.z = Math.PI / 4;
-  hull.scale.set(1, 1, 0.42);
-  hull.position.y = 0.45;
-  group.add(hull);
+  const outlineMaterial = createToonOutlineMaterial(THREE);
+  const outlinedMeshes = [];
 
-  const deckGeometry = new THREE.BoxGeometry(1.35, 0.35, 2.4);
-  const deck = new THREE.Mesh(deckGeometry, deckMaterial);
-  deck.position.set(0, 0.85, 0.45);
-  group.add(deck);
+  function outlined(geometry, material, position, rotation) {
+    const mesh = new THREE.Mesh(geometry, material);
+    if (position) mesh.position.set(position[0], position[1], position[2]);
+    if (rotation) mesh.rotation.set(rotation[0], rotation[1], rotation[2]);
+    const outline = addOutline(THREE, mesh, outlineMaterial);
+    group.add(mesh, outline);
+    outlinedMeshes.push(mesh);
+    return mesh;
+  }
 
-  const cabinGeometry = new THREE.BoxGeometry(0.85, 0.55, 0.9);
-  const cabin = new THREE.Mesh(cabinGeometry, cabinMaterial);
-  cabin.position.set(0, 1.18, -0.25);
-  group.add(cabin);
+  // --- Hull ---------------------------------------------------------------
+  // Extruded plan-view silhouette: rounded stern, flaring bow. The bevel
+  // gives the cartoon hull a soft rounded waterline edge.
+  const hullShape = new THREE.Shape();
+  hullShape.moveTo(0, 2.9);                       // bow tip (+z is forward)
+  hullShape.bezierCurveTo(0.85, 2.5, 1.25, 1.4, 1.3, 0.2);
+  hullShape.lineTo(1.3, -1.4);
+  hullShape.bezierCurveTo(1.3, -2.3, 0.9, -2.75, 0, -2.8);
+  hullShape.bezierCurveTo(-0.9, -2.75, -1.3, -2.3, -1.3, -1.4);
+  hullShape.lineTo(-1.3, 0.2);
+  hullShape.bezierCurveTo(-1.25, 1.4, -0.85, 2.5, 0, 2.9);
 
-  group.position.set(options.x ?? 0, options.y ?? 0.15, options.z ?? 4);
-  group.rotation.y = options.rotationY ?? 0;
+  const hullGeometry = new THREE.ExtrudeGeometry(hullShape, {
+    depth: 0.85,
+    bevelEnabled: true,
+    bevelThickness: 0.32,
+    bevelSize: 0.26,
+    bevelSegments: 3,
+    curveSegments: 10
+  });
+  // ExtrudeGeometry builds in XY; lay it flat so the silhouette reads in XZ
+  // with the bow pointing toward -z (Three.js forward convention).
+  hullGeometry.rotateX(-Math.PI / 2);
+  hullGeometry.rotateY(Math.PI);
+  hullGeometry.translate(0, 0.1, 0);
+  outlined(hullGeometry, hullMaterial);
+
+  // Deck cap riding on top of the hull.
+  const deckGeometry = new THREE.ExtrudeGeometry(hullShape, {
+    depth: 0.16,
+    bevelEnabled: true,
+    bevelThickness: 0.06,
+    bevelSize: 0.05,
+    bevelSegments: 2,
+    curveSegments: 10
+  });
+  deckGeometry.rotateX(-Math.PI / 2);
+  deckGeometry.rotateY(Math.PI);
+  deckGeometry.scale(0.86, 1, 0.9);
+  deckGeometry.translate(0, 0.98, 0);
+  outlined(deckGeometry, deckMaterial);
+
+  // Gunwale rail: a slightly larger flat ring silhouette around the deck.
+  const railGeometry = new THREE.TorusGeometry(1, 0.09, 8, 28);
+  const rail = new THREE.Mesh(railGeometry, trimMaterial);
+  rail.rotation.x = Math.PI / 2;
+  rail.scale.set(1.28, 2.62, 1);
+  rail.position.set(0, 1.06, 0.15);
+  group.add(rail);
+
+  // --- Cabin, smokestack, mast ---------------------------------------------
+  const cabinGeometry = new THREE.BoxGeometry(1.7, 1.05, 1.9);
+  outlined(cabinGeometry, cabinMaterial, [0, 1.55, -0.5]);
+
+  // Windows: two dark panes on the cabin front, one on each side.
+  const windowGeometry = new THREE.BoxGeometry(0.5, 0.38, 0.06);
+  outlined(windowGeometry, trimMaterial, [-0.4, 1.68, 0.47]);
+  outlined(windowGeometry, trimMaterial, [0.4, 1.68, 0.47]);
+  const sideWindowGeometry = new THREE.BoxGeometry(0.06, 0.38, 0.6);
+  outlined(sideWindowGeometry, trimMaterial, [-0.88, 1.68, -0.5]);
+  outlined(sideWindowGeometry, trimMaterial, [0.88, 1.68, -0.5]);
+
+  // Cabin roof.
+  const roofGeometry = new THREE.BoxGeometry(1.95, 0.16, 2.15);
+  outlined(roofGeometry, accentMaterial, [0, 2.15, -0.5]);
+
+  // Smokestack with a dark cap.
+  const stackGeometry = new THREE.CylinderGeometry(0.18, 0.23, 1.1, 10);
+  outlined(stackGeometry, trimMaterial, [0, 2.7, -1.25]);
+  const stackCapGeometry = new THREE.CylinderGeometry(0.25, 0.25, 0.14, 10);
+  outlined(stackCapGeometry, accentMaterial, [0, 3.28, -1.25]);
+
+  // Mast at the bow with a waving pennant.
+  const mastGeometry = new THREE.CylinderGeometry(0.05, 0.07, 1.7, 8);
+  outlined(mastGeometry, trimMaterial, [0, 1.85, 2.0]);
+  const flagGeometry = new THREE.PlaneGeometry(1.0, 0.4, 8, 1);
+  // Move the geometry so the pennant's luffing edge sits at the mesh origin,
+  // letting rotation.y flutter it around the mast attachment point.
+  flagGeometry.translate(0.5, 0, 0);
+  const flag = new THREE.Mesh(flagGeometry, flagMaterial);
+  flag.position.set(0.03, 2.55, 2.0);
+  group.add(flag);
+
+  // Bow rail posts for silhouette interest.
+  const postGeometry = new THREE.CylinderGeometry(0.05, 0.05, 0.5, 6);
+  outlined(postGeometry, accentMaterial, [-0.85, 1.25, 1.7]);
+  outlined(postGeometry, accentMaterial, [0.85, 1.25, 1.7]);
+
+  // --- Wake and foam ---------------------------------------------------------
+  const foamMaterial = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uFoamColor: { value: new THREE.Color(0xf4fbff) }
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uFoamColor;
+      varying vec2 vUv;
+
+      // Analytic cartoon wake: a chain of round foam blobs riding two lines
+      // that widen aft of the stern, plus churn right behind the transom.
+      // Fully analytic (no hash noise) so it renders identically on every
+      // GPU and can never fill the quad as a translucent rectangle.
+      void main() {
+        // Map uv to plane-local coordinates: u in [-1.3, 1.3], v along the
+        // trail with 0 at the stern end and 1 at the far end.
+        float u = (vUv.x - 0.5) * 2.6;
+        float v = 1.0 - vUv.y;
+
+        // Two trail lines widening downstream.
+        float spread = 0.22 + v * 0.85;
+
+        // Blob radius pulses along the trail so the foam reads as discrete
+        // bubbles travelling astern.
+        float pulse = 0.62 + 0.38 * sin(v * 22.0 - uTime * 5.0);
+        float radius = (0.16 + v * 0.10) * pulse;
+
+        float distL = abs(u + spread);
+        float distR = abs(u - spread);
+        float blobs = smoothstep(radius, radius * 0.35, min(distL, distR));
+
+        // Churn patch hugging the stern.
+        float churn = smoothstep(0.55, 0.15, length(vec2(u * 0.9, (v - 0.05) * 2.2)));
+
+        // Fade the trail out downstream and at the quad borders.
+        float fade = smoothstep(1.0, 0.35, v);
+        float border = smoothstep(0.0, 0.05, vUv.x) * smoothstep(1.0, 0.95, vUv.x)
+                     * smoothstep(0.0, 0.02, vUv.y) * smoothstep(1.0, 0.98, vUv.y);
+
+        float alpha = max(blobs * 0.95, churn * 0.7) * fade * border;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(uFoamColor, alpha);
+      }
+    `
+  });
+
+  const wakeGeometry = new THREE.PlaneGeometry(2.6, 7.5, 1, 1);
+  const wake = new THREE.Mesh(wakeGeometry, foamMaterial);
+  wake.rotation.x = -Math.PI / 2;
+  wake.position.set(0, 0.05, -6.4);
+  wake.renderOrder = 2;
+  group.add(wake);
+
+  // Bow foam collar: a tight, high-contrast splash patch that flares with speed.
+  const bowFoamMaterial = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uFoamColor: { value: new THREE.Color(0xf4fbff) }
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uFoamColor;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float valueNoise(vec2 p) {
+        vec2 cell = floor(p);
+        vec2 frac = fract(p);
+        vec2 smoothFrac = frac * frac * (3.0 - 2.0 * frac);
+        float a = hash21(cell);
+        float b = hash21(cell + vec2(1.0, 0.0));
+        float c = hash21(cell + vec2(0.0, 1.0));
+        float d = hash21(cell + vec2(1.0, 1.0));
+        return mix(mix(a, b, smoothFrac.x), mix(c, d, smoothFrac.x), smoothFrac.y);
+      }
+
+      void main() {
+        vec2 centered = vUv - 0.5;
+        float radius = length(centered * vec2(1.15, 1.0)) * 2.0;
+
+        // Lumpy edge so the collar is not a perfect ring.
+        float wobble = valueNoise(vUv * 9.0 + vec2(uTime * 1.4, -uTime * 2.2));
+        float edge = 0.62 + wobble * 0.22;
+        float ring = smoothstep(edge, edge - 0.3, radius)
+                   * smoothstep(0.05, 0.3, radius);
+
+        float churn = valueNoise(vUv * 14.0 + vec2(-uTime * 2.0, uTime * 1.1));
+        float alpha = ring * smoothstep(0.35, 0.6, churn);
+        gl_FragColor = vec4(uFoamColor, alpha);
+      }
+    `
+  });
+  const bowFoamGeometry = new THREE.PlaneGeometry(2.4, 2.0, 1, 1);
+  const bowFoam = new THREE.Mesh(bowFoamGeometry, bowFoamMaterial);
+  bowFoam.rotation.x = -Math.PI / 2;
+  bowFoam.position.set(0, 0.055, 2.9);
+  bowFoam.renderOrder = 2;
+  group.add(bowFoam);
+
+  // Expanding stern rings for a chunky cartoon wake pulse.
+  const ringGeometry = new THREE.RingGeometry(0.55, 0.85, 24);
+  const rings = [];
+  const ringCount = 5;
+  for (let i = 0; i < ringCount; i += 1) {
+    const ringMaterial = new THREE.MeshBasicMaterial({
+      color: 0xf4fbff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const ring = new THREE.Mesh(ringGeometry, ringMaterial);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(0, 0.04, -3.1);
+    ring.renderOrder = 2;
+    ring.visible = false;
+    group.add(ring);
+    rings.push({ mesh: ring, material: ringMaterial, age: -1 });
+  }
+
+  // --- Stage 1 response state ------------------------------------------------
+  let smoothSpeed = 0;
+  let smoothTurn = 0;
+  let wakeSpawnAccumulator = 0;
+  let lastTime = 0;
+
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
   return {
     group,
-    update(elapsedSeconds) {
-      // A small bob makes the placeholder easy to see without implementing
-      // Stage 1 vessel physics.
-      group.position.y = (options.y ?? 0.15) + Math.sin(elapsedSeconds * 2.2) * 0.06;
+    /**
+     * Animate the vessel.
+     *
+     * @param {number} elapsedSeconds monotonic scene time
+     * @param {object} [controls] optional `{ speed, turn }`, each roughly
+     *   -1..1. Omit it (Stage 0b behaviour) for idle bobbing only.
+     */
+    update(elapsedSeconds, controls) {
+      const t = Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0;
+      const speed = controls && Number.isFinite(controls.speed)
+        ? clamp(controls.speed, -1, 1)
+        : 0;
+      const turn = controls && Number.isFinite(controls.turn)
+        ? clamp(controls.turn, -1, 1)
+        : 0;
+
+      // Ease toward the commanded response so steering feels weighty.
+      smoothSpeed += (speed - smoothSpeed) * 0.06;
+      smoothTurn += (turn - smoothTurn) * 0.1;
+
+      const motion = Math.abs(smoothSpeed);
+
+      // Bobbing, exaggerated slightly with speed.
+      const bob = Math.sin(t * 2.2) * (0.05 + motion * 0.05);
+      group.position.y = basePosition.y + bob;
+
+      // Steering response: bank into the turn, yaw, and lift the bow.
+      const heel = -smoothTurn * (0.16 + motion * 0.22);
+      const yaw = (options.rotationY ?? 0) + smoothTurn * (0.12 + motion * 0.3);
+      const pitch = smoothSpeed * 0.05 + Math.sin(t * 1.7) * 0.015;
+      group.rotation.z = heel;
+      group.rotation.y = yaw;
+      group.rotation.x = pitch;
+
+      // Pennant flutter, stronger with speed.
+      const flagWave = Math.sin(t * (6 + motion * 6)) * (0.1 + motion * 0.16);
+      flag.rotation.y = flagWave;
+
+      // Wake trail: longer and more opaque at speed.
+      foamMaterial.uniforms.uTime.value = t;
+      bowFoamMaterial.uniforms.uTime.value = t;
+      const wakeScaleZ = 0.75 + motion * 0.7;
+      wake.scale.set(0.9 + motion * 0.45, wakeScaleZ, 1);
+      wake.position.z = -2.9 - 3.75 * wakeScaleZ;
+      bowFoam.scale.setScalar(0.75 + motion * 0.8);
+
+      // Stern rings spawn periodically and drift aft while expanding.
+      const delta = Math.min(0.1, Math.max(0, t - lastTime));
+      lastTime = t;
+      wakeSpawnAccumulator += delta * (0.4 + motion * 2.4);
+      if (wakeSpawnAccumulator >= 1) {
+        wakeSpawnAccumulator = 0;
+        const free = rings.find((ring) => ring.age < 0);
+        if (free) {
+          free.age = 0;
+          free.mesh.visible = true;
+        }
+      }
+      for (const ring of rings) {
+        if (ring.age < 0) continue;
+        ring.age += delta;
+        const life = 1.4;
+        if (ring.age >= life) {
+          ring.age = -1;
+          ring.mesh.visible = false;
+          ring.material.opacity = 0;
+          continue;
+        }
+        const progress = ring.age / life;
+        const scale = 0.6 + progress * (1.4 + motion * 1.6);
+        ring.mesh.scale.set(scale, scale, 1);
+        ring.mesh.position.z = -3.1 - progress * 2.2;
+        ring.material.opacity = (1 - progress) * (0.4 + motion * 0.45);
+      }
     },
     dispose() {
       hullGeometry.dispose();
       deckGeometry.dispose();
+      railGeometry.dispose();
       cabinGeometry.dispose();
+      windowGeometry.dispose();
+      sideWindowGeometry.dispose();
+      roofGeometry.dispose();
+      stackGeometry.dispose();
+      stackCapGeometry.dispose();
+      mastGeometry.dispose();
+      flagGeometry.dispose();
+      postGeometry.dispose();
+      wakeGeometry.dispose();
+      bowFoamGeometry.dispose();
+      ringGeometry.dispose();
       hullMaterial.dispose();
       deckMaterial.dispose();
       cabinMaterial.dispose();
+      trimMaterial.dispose();
+      accentMaterial.dispose();
+      flagMaterial.dispose();
+      outlineMaterial.dispose();
+      foamMaterial.dispose();
+      bowFoamMaterial.dispose();
+      for (const ring of rings) {
+        ring.material.dispose();
+      }
     }
   };
 }
