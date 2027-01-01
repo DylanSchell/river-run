@@ -119,7 +119,17 @@ export function start(options = {}) {
     const meander = Math.max(-9, Math.min(9, swell * 11 + slowSwell * 4.2));
     return base + meander;
   };
-  const visualChannelHalfWidthMeters = 12 + 14;
+  // Iteration 10: the painted ribbon NARROWS to the sample's slim-proportion
+  // river. The sample's channel reads ~20% of frame width with the boat at
+  // ~quarter channel width; iteration 9's ±26 m ribbon read as a broad
+  // parallel-sided band (boat ~12% of channel). The ribbon half-width is a
+  // PURE VISUAL parameter (water.js + course.js banks follow it): at ±16 m
+  // the painted channel still FULLY CONTAINS the collision band at every
+  // distance — worst-case buoy/hull offset is 12 + 12.96 (meander clamp) =
+  // 24.96 m from the plan centre, and the painted ribbon sits within 12.96 m
+  // of the plan centre with half-width 16, covering 28.96 m. Course plan,
+  // collision, and the ship's clamp are untouched.
+  const visualChannelHalfWidthMeters = 16;
   const course = createCourseImpl(sceneTHREE, {
     visualCentrelineAt: visualCentreAt,
     visualChannelHalfWidthMeters

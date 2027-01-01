@@ -22,16 +22,13 @@ export function createScene(THREE, options = {}) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
-  // Iteration 9: LONG-LENS PERSPECTIVE camera with a steep ~55 degree tilt.
-  // The sample's river tapers SHARPLY toward a vanishing point (one-point
-  // perspective: the channel is markedly narrower at the top of frame than
-  // at the bottom, bank edges converge, objects high in frame are smaller).
-  // A top-down view cannot produce that taper — the convergence strength is
-  // set by how oblique the view plane is to the ground, so the tilt is
-  // pushed to 55 deg off vertical while the FOV stays long (22 deg) to keep
-  // the ribbon readable and the far bank from looming. The direction gate
-  // (terrain top, wake bottom, bow up-screen) is re-verified by projection
-  // math and captures at both aspects.
+  // Iteration 10: LONG-LENS PERSPECTIVE camera with a ~50 degree tilt and a
+  // narrowed painted ribbon (app.js, ±16 m). The sample's river is a SLIM
+  // ribbon: ~20% of frame width at the bottom, tapering to ~0.76x toward a
+  // vanishing point in the top third, boat ~quarter channel width. Projection
+  // math at this config: channel-bottom/frame-width ~0.25, taper ~0.75,
+  // boat/channel ~0.20 — matching the sample's proportions. The direction
+  // gate (terrain top, wake bottom, bow up-screen) is re-verified.
   const camera = new THREE.PerspectiveCamera(22, 1, 0.1, 600);
 
   // Framing: at 22 deg vertical FOV a ~250 m distance gives ~97 m of view
@@ -42,14 +39,14 @@ export function createScene(THREE, options = {}) {
   const followFactor = options.followFactor ?? 0.08;
   const cameraDistance = options.cameraDistance ?? 250;
 
-  // Top-down rig with a STRONG PERSPECTIVE TILT (iteration 9): 55 degrees
-  // off vertical — steep enough that the channel visibly tapers toward the
-  // top of frame like the sample. The camera sits downstream (+z) of its
+  // Top-down rig with a STRONG PERSPECTIVE TILT (iteration 10): 50 degrees
+  // off vertical with the narrowed ribbon — the taper reads clearly toward a
+  // vanishing point in the top third. The camera sits downstream (+z) of its
   // look target so the view leans down-frame; the direction gate is
   // preserved and re-verified.
   const cameraPivot = new THREE.Group();
   cameraPivot.name = 'camera-rig';
-  const tiltRad = (55 * Math.PI) / 180;
+  const tiltRad = (50 * Math.PI) / 180;
   camera.position.set(0, cameraDistance * Math.cos(tiltRad), cameraDistance * Math.sin(tiltRad));
   camera.lookAt(0, 0, 0);
   cameraPivot.add(camera);
