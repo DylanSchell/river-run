@@ -111,7 +111,8 @@ function createDom() {
     '#score-panel': node('aside'), '#score-list': node('ol'),
     '#game-over-panel': node('section'), '#final-score': node('p'),
     '#initials-form': node('form'), '#initials-input': node('input'),
-    '#play-again': node('button'), '#mute-button': node('button')
+    '#play-again': node('button'), '#mute-button': node('button'),
+    '#start-overlay': node('div'), '#start-button': node('button')
   };
   const listeners = Object.create(null);
   return {
@@ -223,16 +224,48 @@ function startApp(options) {
   return { app, documentNode, windowNode, audioStub, three };
 }
 
+/** Press the start screen exactly like a browser user would (R3 #6). */
+function pressStart(fixture) {
+  fixture.documentNode.nodes['#start-button'].dispatch('click');
+}
+
+test('run waits on the start screen until the start button is pressed', () => {
+  const fixture = startApp();
+  equal(fixture.app.game.getState(), GameState.Boot, 'no run before the start press');
+  equal(fixture.documentNode.nodes['#start-overlay'].hidden, false, 'start overlay shown');
+  equal(fixture.audioStub.events.map((call) => call.event).indexOf('start') >= 0, false, 'no start audio before press');
+  pressStart(fixture);
+  equal(fixture.app.game.getState(), GameState.Running, 'press starts the run');
+  equal(fixture.documentNode.nodes['#start-overlay'].hidden, true, 'start overlay dismissed');
+  const names = fixture.audioStub.events.map((call) => call.event);
+  equal(names.indexOf('start') >= 0, true, 'start voice event fires on press');
+  // A second press is a no-op: the run is already live.
+  const eventsBefore = fixture.audioStub.events.length;
+  pressStart(fixture);
+  equal(fixture.audioStub.events.length, eventsBefore, 'duplicate start press ignored');
+});
+
+test('Enter and Space also start the run from the start screen', () => {
+  for (const key of ['Enter', ' ']) {
+    const fixture = startApp();
+    fixture.documentNode.dispatch('keydown', { key, target: { tagName: 'BODY' }, preventDefault() {} });
+    equal(fixture.app.game.getState(), GameState.Running, key + ' starts the run');
+    equal(fixture.documentNode.nodes['#start-overlay'].hidden, true, key + ' dismisses the overlay');
+  }
+});
+
 test('composition root loads audio and starts the run', () => {
   const fixture = startApp();
   equal(fixture.audioStub.loaded, 1, 'voice manifest load requested');
   equal(fixture.audioStub.unlockCalls, 1, 'autoplay unlock wired');
+  pressStart(fixture);
   equal(fixture.app.game.getState(), GameState.Running);
   equal(fixture.documentNode.nodes['#status'].textContent.indexOf('Level 1') === 0, true);
 });
 
 test('start lifecycle emits state-correct audio events', () => {
   const fixture = startApp();
+  pressStart(fixture);
   const names = fixture.audioStub.events.map((call) => call.event);
   equal(names.indexOf('start') >= 0, true, 'start voice event');
   equal(names.indexOf('engine-start') >= 0, true, 'engine loop event');
@@ -244,6 +277,7 @@ test('start lifecycle emits state-correct audio events', () => {
 test('score updates render the persistent table', () => {
   const storage = createMemoryStorage();
   const fixture = startApp({ createScoreStore: () => createScoreStore({ storage }) });
+  pressStart(fixture);
   fixture.app.game.addScore(250);
   equal(fixture.documentNode.nodes['#score-panel'].getAttribute('data-score'), '250');
   equal(fixture.documentNode.nodes['#score-list'].children.length > 0, true);
@@ -320,6 +354,7 @@ function simulateBotUntil(fixture, predicate, maxSteps = 60000) {
 
 test('bot survives the fair-start zone by following the centreline', () => {
   const fixture = startApp();
+  pressStart(fixture);
   const zone = fixture.app.course.getFairStartZone();
   // A centreline-following bot must pass the whole fair-start zone untouched.
   const survived = simulateUntil(
@@ -334,6 +369,7 @@ test('bot survives the fair-start zone by following the centreline', () => {
 
 test('course motion: obstacle groups scroll toward the ship', () => {
   const fixture = startApp();
+  pressStart(fixture);
   const zBefore = fixture.app.course.group.position.z;
   fixture.app.step(0.1);
   assert(fixture.app.course.group.position.z > zBefore, 'course must scroll downstream (+z) each running frame');
@@ -343,6 +379,7 @@ test('course motion: obstacle groups scroll toward the ship', () => {
 test('collision is reachable: a bot hugging the bank crashes on the first obstacle group', () => {
   const storage = createMemoryStorage();
   const fixture = startApp({ createScoreStore: () => createScoreStore({ storage }) });
+  pressStart(fixture);
   // Hold the right arrow: the ship rides the bank-clamped limit and meets the
   // first obstacle group head-on.
   steer(fixture, 'ArrowRight');
@@ -361,6 +398,7 @@ test('collision is reachable: a bot hugging the bank crashes on the first obstac
 test('game over shows initials and records exactly one normalized entry', () => {
   const storage = createMemoryStorage();
   const fixture = startApp({ createScoreStore: () => createScoreStore({ storage }) });
+  pressStart(fixture);
   fixture.app.game.addScore(420);
   fixture.app.game.gameOver();
   equal(fixture.app.game.getState(), GameState.GameOver);
@@ -381,6 +419,7 @@ test('game over shows initials and records exactly one normalized entry', () => 
 test('restart without initials records one default entry and resets run state', () => {
   const storage = createMemoryStorage();
   const fixture = startApp({ createScoreStore: () => createScoreStore({ storage }) });
+  pressStart(fixture);
   fixture.app.game.addScore(420);
   fixture.app.game.gameOver();
   // Restart via the same path a browser uses: submit the initials form with
@@ -399,6 +438,7 @@ test('restart without initials records one default entry and resets run state', 
 
 test('levels 2-9 fire in play and each has a committed voice line', () => {
   const fixture = startApp({ courseLengthMeters: 3500 });
+  pressStart(fixture);
   // The level voice set covers 1-9 and levels advance every 250 m, so level
   // 9 fires at 2 km. A gap-following bot threads the ramped course there.
   const reached = simulateBotUntil(fixture, () => fixture.app.game.getLevel() >= 9);
@@ -414,6 +454,7 @@ test('levels 2-9 fire in play and each has a committed voice line', () => {
 
 test('kilometer voice events fire at 1, 2, and 3 km', () => {
   const fixture = startApp({ courseLengthMeters: 3500 });
+  pressStart(fixture);
   const reached = simulateBotUntil(fixture, () => fixture.app.getDistanceMeters() >= 3000);
   equal(reached, true, 'run reaches 3 km');
   const kmCalls = fixture.audioStub.events
@@ -426,15 +467,26 @@ test('mute button reflects persisted mute state at startup', () => {
   const audioStub = createAudioStub();
   audioStub.muted = true; // persisted mute state as the audio module would load it
   const fixture = startApp({ audio: audioStub });
-  equal(fixture.documentNode.nodes['#mute-button'].textContent, 'Sound: off');
+  // R3 #7: the circular button keeps its SVG icon; the sound state lives in
+  // the accessible label and tooltip, never in textContent.
+  equal(fixture.documentNode.nodes['#mute-button'].textContent, '', 'textContent never touches the icon button');
+  equal(fixture.documentNode.nodes['#mute-button'].getAttribute('title'), 'Sound: off');
+  equal(fixture.documentNode.nodes['#mute-button'].getAttribute('aria-label'), 'Sound: off');
   equal(fixture.documentNode.nodes['#mute-button'].getAttribute('aria-pressed'), 'true');
 });
 
-test('mute toggle updates button and persists through audio module', () => {
+test('mute toggle updates button label and persists through audio module', () => {
   const fixture = startApp();
+  equal(fixture.documentNode.nodes['#mute-button'].getAttribute('title'), 'Sound: on');
+  equal(fixture.documentNode.nodes['#mute-button'].getAttribute('aria-label'), 'Sound: on');
   fixture.documentNode.nodes['#mute-button'].dispatch('click');
-  equal(fixture.documentNode.nodes['#mute-button'].textContent, 'Sound: off');
+  equal(fixture.documentNode.nodes['#mute-button'].textContent, '', 'textContent untouched by the toggle');
+  equal(fixture.documentNode.nodes['#mute-button'].getAttribute('title'), 'Sound: off');
+  equal(fixture.documentNode.nodes['#mute-button'].getAttribute('aria-label'), 'Sound: off');
   equal(fixture.documentNode.nodes['#mute-button'].getAttribute('aria-pressed'), 'true');
+  fixture.documentNode.nodes['#mute-button'].dispatch('click');
+  equal(fixture.documentNode.nodes['#mute-button'].getAttribute('title'), 'Sound: on');
+  equal(fixture.documentNode.nodes['#mute-button'].getAttribute('aria-pressed'), 'false');
 });
 
 test('course fair-start zone has no obstacles and ramps to 2 km', () => {

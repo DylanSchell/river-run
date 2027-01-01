@@ -226,6 +226,63 @@
       #mute-button[aria-pressed="true"] { color: #9aa8b1; }
       #mute-button .mute-slash { display: none; }
       #mute-button[aria-pressed="true"] .mute-slash { display: block; }
+
+      /* ---- Start screen: shown before the run begins (R3 #6) ---- */
+
+      #start-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: grid;
+        place-items: center;
+        background: rgb(15 34 46 / 0.42);
+        backdrop-filter: blur(2px);
+        user-select: none;
+      }
+
+      #start-overlay[hidden] { display: none; }
+
+      #start-card {
+        display: grid;
+        gap: 0.7rem;
+        justify-items: center;
+        width: min(24rem, calc(100vw - 2rem));
+        padding: 1.8rem 1.9rem 1.9rem;
+        border-radius: 1.2rem;
+        background: rgb(255 255 255 / 0.96);
+        color: #22313a;
+        box-shadow: 0 1rem 3rem rgb(0 0 0 / 0.24);
+        text-align: center;
+      }
+
+      #start-card h1 {
+        margin: 0;
+        font-size: 1.6rem;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+
+      #start-card .start-tagline {
+        margin: 0;
+        font-size: 0.92rem;
+        color: #5c6d77;
+      }
+
+      #start-button {
+        margin-top: 0.4rem;
+        padding: 0.8rem 2.4rem;
+        border-radius: 999px;
+        font-size: 1.05rem;
+        letter-spacing: 0.06em;
+      }
+
+      #start-card .start-hint {
+        margin: 0;
+        font-size: 0.72rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #8a99a3;
+      }
     </style>
   </head>
   <body>
@@ -261,6 +318,16 @@
         <button id="play-again" type="submit">Save &amp; Play Again</button>
       </form>
     </section>
+
+    <!-- Start screen: the run begins only on an explicit press (R3 #6). -->
+    <div id="start-overlay" role="dialog" aria-modal="true" aria-labelledby="start-title">
+      <div id="start-card">
+        <h1 id="start-title">River Run</h1>
+        <p class="start-tagline">Thread the rapids and chase the high score.</p>
+        <button id="start-button" type="button">Start Run</button>
+        <p class="start-hint">or press Enter / Space</p>
+      </div>
+    </div>
 
     <button id="mute-button" type="button" aria-pressed="false" aria-label="Toggle sound" title="Sound: on">
       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -309,6 +376,8 @@
         setTimeout(waitForSeam, 25);
         return;
       }
+      // Explicit start (R3 #6): the run no longer auto-starts.
+      window.riverRun.start();
       // ~8 s of running at default speed with gentle steering.
       key('keydown', 'ArrowRight');
       for (var i = 0; i < 26; i++) window.riverRun.step(0.04);
