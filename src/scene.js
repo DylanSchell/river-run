@@ -22,31 +22,34 @@ export function createScene(THREE, options = {}) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
-  // Iteration 7: LOW-FOV PERSPECTIVE camera with a ~30 degree tilt. The
-  // sample's view has real parallax (tree sides, receding bank edges, shadow
-  // directions); a flat orthographic top-down could not show that. The long
-  // focal length keeps the ribbon readable and the framing close to the old
-  // ortho width; the direction gate (terrain top, wake bottom, bow
-  // up-screen) is verified by projection math and captures.
+  // Iteration 9: LONG-LENS PERSPECTIVE camera with a steep ~55 degree tilt.
+  // The sample's river tapers SHARPLY toward a vanishing point (one-point
+  // perspective: the channel is markedly narrower at the top of frame than
+  // at the bottom, bank edges converge, objects high in frame are smaller).
+  // A top-down view cannot produce that taper — the convergence strength is
+  // set by how oblique the view plane is to the ground, so the tilt is
+  // pushed to 55 deg off vertical while the FOV stays long (22 deg) to keep
+  // the ribbon readable and the far bank from looming. The direction gate
+  // (terrain top, wake bottom, bow up-screen) is re-verified by projection
+  // math and captures at both aspects.
   const camera = new THREE.PerspectiveCamera(22, 1, 0.1, 600);
 
-  // Sample-matched framing: the sample's channel (24 m wide) reads as
-  // ~18% of a 680x380 frame, which pins the visible world width at ~133 m
-  // and the view height at ~75 m at this aspect. With the perspective
-  // camera the same framing is reached by distance: at 22 deg vertical FOV
-  // a ~235 m distance gives ~91 m of view height at 1280x800.
+  // Framing: at 22 deg vertical FOV a ~250 m distance gives ~97 m of view
+  // height at 1280x800; the steeper tilt compresses the far channel more
+  // than it costs in width, so the visible width stays close to iteration
+  // 8's sample-matched ~133 m. Iteration 9: distance grew 235 -> 250 so the
+  // longer 55 deg tilt still frames the same world width.
   const followFactor = options.followFactor ?? 0.08;
-  const cameraDistance = options.cameraDistance ?? 235;
+  const cameraDistance = options.cameraDistance ?? 250;
 
-  // Top-down rig with a STRONG PERSPECTIVE TILT (iteration 8): 40 degrees
-  // off vertical — the sample shows the river visibly narrowing toward the
-  // top, object SIDES, and receding bank edges, which 30 deg did not
-  // deliver. The camera sits downstream (+z) of its look target so the view
-  // leans down-frame; the direction gate (terrain top, wake bottom, bow
-  // up-screen) is preserved and re-verified by projection math + captures.
+  // Top-down rig with a STRONG PERSPECTIVE TILT (iteration 9): 55 degrees
+  // off vertical — steep enough that the channel visibly tapers toward the
+  // top of frame like the sample. The camera sits downstream (+z) of its
+  // look target so the view leans down-frame; the direction gate is
+  // preserved and re-verified.
   const cameraPivot = new THREE.Group();
   cameraPivot.name = 'camera-rig';
-  const tiltRad = (40 * Math.PI) / 180;
+  const tiltRad = (55 * Math.PI) / 180;
   camera.position.set(0, cameraDistance * Math.cos(tiltRad), cameraDistance * Math.sin(tiltRad));
   camera.lookAt(0, 0, 0);
   cameraPivot.add(camera);
@@ -54,8 +57,12 @@ export function createScene(THREE, options = {}) {
 
   // The ship rides at world z = -6 and the follow camera eases onto it, so
   // bias the default centre downstream: the sample shows open water ahead of
-  // the boat and only a short trail behind it.
-  const defaultCenter = new THREE.Vector3(0, 0, -16);
+  // the boat and only a short trail behind it. Iteration 9: the bias grew
+  // to -24 so the boat sits LOWER in frame and the channel recedes over a
+  // longer stretch toward the top — that long recession is what produces
+  // the sample's sharp taper (a boat centred in frame has little channel
+  // ahead of it to converge).
+  const defaultCenter = new THREE.Vector3(0, 0, -24);
   cameraPivot.position.set(defaultCenter.x, 0, defaultCenter.z);
 
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
