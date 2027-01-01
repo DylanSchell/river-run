@@ -25,16 +25,28 @@
  *   - Every cross-section keeps a guaranteed passable gap of at least
  *     `minGapWidthMeters`. Obstacles are placed as groups that fill the
  *     channel on either side of one gap; the gap is never intruded on.
- *   - The gap's lateral position relative to the centreline random-walks but
- *     never moves more than `maxGapJumpMeters` between consecutive obstacle
- *     groups, so the threadable line is always reachable by a fair player or
- *     bot.
+ *   - Steerable hand-off rule: the gap's lateral position relative to the
+ *     centreline random-walks, but each consecutive group's gap-centre shift
+ *     is bounded to `steerableHandoffFactor` (k = 0.65) times the USABLE
+ *     TRAVEL between the two groups, `crossSectionSpacingMeters - 2 x
+ *     hullHalfLengthMeters` (10 - 5.8 = 4.2 m -> 2.73 m). With lateral
+ *     steering at ~0.9x forward speed the hull can cover 0.9 x usable travel
+ *     between groups, so every hand-off stays inside the steering budget
+ *     with margin for the steering deadband, at any forward speed (the two
+ *     velocities scale together). `maxGapJumpMeters` is that derived bound;
+ *     generateCoursePlan recomputes it from the actual spacing.
  *   - The fair-start zone [0, fairStartEndMeters) is straight, empty, and
  *     full-channel wide. A bot that simply follows the centreline survives an
  *     unbounded time there — this is the explicit bot-safe start.
  *   - Difficulty ramps with distance: obstacle spawn density rises from 0 per
- *     100 m at 0 m toward 3 per 100 m at 2 km; gaps narrow from 9 m to 4.2 m;
- *     bends sharpen from a gentle 2 m sway to a 6 m sway on shorter waves.
+ *     100 m at 0 m toward 4 per 100 m at 2 km (round 4: was 3); gaps narrow
+ *     from 9 m to 3.4 m (was 4.2) with a 3.2 m floor (was 4.0); bends sharpen
+ *     from a 2.4 m sway to a 7.2 m sway on shorter waves (was 2 -> 6).
+ *   - Both sides of every gate carry a buoy: the port (left) flank of the gap
+ *     is red, the starboard (right) flank is green, and each flank keeps at
+ *     least `minFlankWidthMeters` so the red-green pair is always legible.
+ *     Gate buoys are NEVER boulders; the free-standing river rocks below stay
+ *     boulders.
  *   - Free-standing river rocks (visual overhaul issue #8) ramp from 0 toward
  *     2.2 rocks/100 m. They are a SEPARATE obstacle source from the groups:
  *     each sits on a cross-section boundary-free slot, at least 3.5 m clear
@@ -46,24 +58,140 @@
 // Documented difficulty parameters
 // ---------------------------------------------------------------------------
 
+/**
+ * Steerable hand-off rule parameters.
+ *
+ * Consecutive obstacle groups sit one cross-section spacing apart. The hull
+ * is `2 x hullHalfLengthMeters` long, so the part of that spacing it can
+ * actually use to shift sideways — the usable travel — is
+ *
+ *   usableTravel = crossSectionSpacingMeters - 2 x hullHalfLengthMeters
+ *
+ * The lateral steering response is ~0.9 x forward speed, so the hull can move
+ * at most 0.9 x usableTravel between two groups at ANY speed (both speeds
+ * scale together). The hand-off bound keeps every consecutive gap-centre
+ * shift within k = 0.65 of that reachable distance, which leaves ~28% of the
+ * lateral budget for the steering deadband and discrete-frame overshoot.
+ *
+ * `hullHalfLengthMeters` mirrors app.js SHIP_HALF_LENGTH (the collision
+ * footprint is unchanged); it is duplicated here because the pure plan logic
+ * must stay free of app/browser imports.
+ */
+export const HANDOFF_RULE = Object.freeze({
+  /** k: fraction of the usable travel a gap centre may shift between groups. */
+  steerableHandoffFactor: 0.65,
+  /** Hull half-length along the channel axis (mirrors app.js SHIP_HALF_LENGTH). */
+  hullHalfLengthMeters: 2.9,
+  /** Hull half-width (mirrors app.js SHIP_HALF_WIDTH). Used by the river-rock
+   *  corridor rule below so a rock never sits in a gate's thread line. */
+  hullHalfWidthMeters: 1.3,
+  /** Lateral reach of the steering response per metre of forward travel. */
+  lateralReachPerMeter: 0.9,
+  /** Cross-section spacing the default bound is derived from. */
+  crossSectionSpacingMeters: 10
+});
+
+/** Usable lateral travel (meters) between two consecutive cross-sections:
+ *  the spacing less the hull length that is still inside the previous band. */
+export function usableTravelMeters(spacingMeters, hullHalfLengthMeters) {
+  const spacing = Number.isFinite(spacingMeters) ? spacingMeters : HANDOFF_RULE.crossSectionSpacingMeters;
+  const halfLength = Number.isFinite(hullHalfLengthMeters)
+    ? hullHalfLengthMeters
+    : HANDOFF_RULE.hullHalfLengthMeters;
+  return Math.max(0, spacing - 2 * halfLength);
+}
+
+/**
+ * Steerable hand-off bound (meters): the largest gap-centre shift allowed
+ * between two consecutive obstacle groups at this cross-section spacing,
+ * k x usable travel.
+ */
+export function steerableGapJumpMeters(spacingMeters, ramp) {
+  const factor = ramp && Number.isFinite(ramp.steerableHandoffFactor)
+    ? ramp.steerableHandoffFactor
+    : HANDOFF_RULE.steerableHandoffFactor;
+  const halfLength = ramp && Number.isFinite(ramp.hullHalfLengthMeters)
+    ? ramp.hullHalfLengthMeters
+    : HANDOFF_RULE.hullHalfLengthMeters;
+  return factor * usableTravelMeters(spacingMeters, halfLength);
+}
+
+/**
+ * Bend sway shape. The sway is `share * sin(phase) + swellShare *
+ * sin(phase / swellRatio)`, so its steepest lateral rate is
+ * `BEND_SLOPE_FACTOR * amplitude * 2*pi / wavelength`. That rate is what the
+ * steerable hand-off budget has to absorb (the hull moves ~0.9 m sideways per
+ * metre of travel), so it is kept well inside it: see `bendSlopeAtDistance`
+ * and the reserve the gap walk keeps from the channel flanks.
+ */
+export const BEND_SHAPE = Object.freeze({
+  share: 0.75,
+  swellShare: 0.25,
+  swellRatio: 2.7
+});
+
+const BEND_SLOPE_FACTOR = BEND_SHAPE.share + BEND_SHAPE.swellShare / BEND_SHAPE.swellRatio;
+
+/** Bend wavelength (meters) at a distance: longer sway at the start, tighter
+ *  downstream, scaled so the sway's lateral RATE stays steerable. */
+export function bendWavelengthAtDistance(distanceMeters, ramp) {
+  const progress = difficultyAtDistance(distanceMeters, ramp);
+  const startWave = Number.isFinite(ramp.bendWavelengthStartMeters) ? ramp.bendWavelengthStartMeters : 300;
+  const endWave = Number.isFinite(ramp.bendWavelengthEndMeters) ? ramp.bendWavelengthEndMeters : 250;
+  return lerp(startWave, endWave, progress);
+}
+
+/** Steepest lateral rate (m of sideways sway per m of forward travel) the
+ *  centreline bend can demand at a distance. */
+export function bendSlopeAtDistance(distanceMeters, ramp) {
+  const amplitude = bendAmplitudeAtDistance(distanceMeters, ramp);
+  const wavelength = bendWavelengthAtDistance(distanceMeters, ramp);
+  if (!(wavelength > 0)) return 0;
+  return (BEND_SLOPE_FACTOR * amplitude * Math.PI * 2) / wavelength;
+}
+
 export const DIFFICULTY_RAMP = Object.freeze({
   /** Density and gap width at the run start (0 m). */
   start: Object.freeze({
     obstaclesPer100m: 0.0,
     gapWidthMeters: 9.0
   }),
-  /** Density and gap width at the reference far distance (2 km). */
+  /** Density and gap width at the reference far distance (2 km). Round 4:
+   *  density 3.0 -> 4.0 groups/100 m, gap 4.2 -> 3.4 m. */
   end: Object.freeze({
-    obstaclesPer100m: 3.0,
-    gapWidthMeters: 4.2
+    obstaclesPer100m: 4.0,
+    gapWidthMeters: 3.4
   }),
   /** Distance (meters) at which the ramp reaches maximum difficulty. */
   rampDistanceMeters: 2000,
-  /** Minimum guaranteed passable gap at any cross-section. */
-  minGapWidthMeters: 4.0,
+  /** Minimum guaranteed passable gap at any cross-section (round 4: 4.0 -> 3.2). */
+  minGapWidthMeters: 3.2,
   /** Maximum lateral jump of the gap (relative to the centreline) between
-   *  consecutive obstacle groups. */
-  maxGapJumpMeters: 1.5,
+   *  consecutive obstacle groups: the steerable hand-off bound, k x usable
+   *  travel = 0.65 x (10 - 5.8) = 2.73 m. generateCoursePlan recomputes it
+   *  from the actual cross-section spacing; verifyCourseFairness enforces it. */
+  maxGapJumpMeters: HANDOFF_RULE.steerableHandoffFactor
+    * (HANDOFF_RULE.crossSectionSpacingMeters - 2 * HANDOFF_RULE.hullHalfLengthMeters),
+  /** k of the steerable hand-off rule (see HANDOFF_RULE). */
+  steerableHandoffFactor: HANDOFF_RULE.steerableHandoffFactor,
+  /** Hull half-length (m) the usable travel subtracts 2x of. */
+  hullHalfLengthMeters: HANDOFF_RULE.hullHalfLengthMeters,
+  /** Minimum width of each flank beside the gap, so BOTH sides of a gate
+   *  always carry a buoy (red port / green starboard pair). */
+  minFlankWidthMeters: 1.5,
+  /** Bend sway amplitude (m) at the run start and at full ramp. Round 4:
+   *  bends UP (2.0 -> 3.0 at the start, 6.0 -> 7.2 at 2 km). The sway wave is
+   *  lengthened in step so the bend's lateral RATE stays inside the hand-off
+   *  budget: the hull can only move 0.9 m sideways per metre of travel, and a
+   *  bend that swings the river faster than the hand-off budget would make
+   *  the gaps unreachable (see the integrated bend phase below). */
+  bendAmplitudeStartMeters: 3.0,
+  bendAmplitudeEndMeters: 7.2,
+  /** Bend wavelength (m) at the run start and at full ramp. */
+  bendWavelengthStartMeters: 300,
+  bendWavelengthEndMeters: 250,
+  /** Fraction of the channel half-width the bend sway may reach. */
+  bendClampFraction: 0.6,
   /** Straight, obstacle-free, full-width fair-start zone for bots. */
   fairStartEndMeters: 250,
   /** Meters over which the bend sway fades in after the fair start. */
@@ -118,7 +246,7 @@ export function difficultyAtDistance(distanceMeters, ramp) {
 
 /**
  * Obstacle spawn density (obstacle groups per meter) at a distance.
- * 0 m -> 0 groups/100 m; 1 km -> 1.5; 2 km -> 3 groups/100 m.
+ * 0 m -> 0 groups/100 m; 1 km -> 2.0; 2 km -> 4 groups/100 m (round 4).
  */
 export function obstacleDensityAtDistance(distanceMeters, ramp) {
   const progress = difficultyAtDistance(distanceMeters, ramp);
@@ -128,7 +256,8 @@ export function obstacleDensityAtDistance(distanceMeters, ramp) {
 
 /**
  * Guaranteed passable gap width (meters) at a distance.
- * 9 m at the start, narrowing to 4.2 m at 2 km and beyond.
+ * 9 m at the start, narrowing to 3.4 m at 2 km and beyond (round 4), with a
+ * 3.2 m floor.
  */
 export function gapWidthAtDistance(distanceMeters, ramp) {
   const progress = difficultyAtDistance(distanceMeters, ramp);
@@ -137,11 +266,15 @@ export function gapWidthAtDistance(distanceMeters, ramp) {
 
 /**
  * Bend amplitude (meters of lateral sway) at a distance. Bends sharpen with
- * difficulty but stay well inside the channel half-width.
+ * difficulty (round 4: 3.0 m -> 7.2 m) but stay well inside the channel
+ * half-width, and the sway wavelength is scaled with them so the bend's
+ * lateral RATE always fits the steerable hand-off budget.
  */
 export function bendAmplitudeAtDistance(distanceMeters, ramp) {
   const progress = difficultyAtDistance(distanceMeters, ramp);
-  return lerp(2.0, 6.0, progress);
+  const startAmplitude = Number.isFinite(ramp.bendAmplitudeStartMeters) ? ramp.bendAmplitudeStartMeters : 3.0;
+  const endAmplitude = Number.isFinite(ramp.bendAmplitudeEndMeters) ? ramp.bendAmplitudeEndMeters : 7.2;
+  return lerp(startAmplitude, endAmplitude, progress);
 }
 
 function makeObstacle(random, distance, absoluteX, width) {
@@ -175,8 +308,8 @@ function makeObstacle(random, distance, absoluteX, width) {
  *   - >= 3.5 m clear of the local centreline lane (edge clearance), so a
  *     centreline-following bot always passes;
  *   - >= 1 m inside the banks;
- *   - biased opposite the next group's gap when one is near, so the
- *     gap-following bot's approach line stays clear.
+ *   - kept outside the corridor between the neighbouring gates' gap centres,
+ *     so the gap-following bot's thread line stays clear.
  *   - Determinism: the rock loop runs AFTER the obstacle-group and gate
  *     loops and consumes its own draws from the plan's PRNG stream, so the
  *     plan for seeds with zero rocks is byte-identical to the pre-overhaul
@@ -221,6 +354,15 @@ export function generateCoursePlan(options = {}) {
     ? options.crossSectionSpacingMeters
     : DIFFICULTY_RAMP.crossSectionSpacingMeters;
   const ramp = { ...DIFFICULTY_RAMP, ...(options.ramp || {}) };
+  // Steerable hand-off bound: k x usable travel, derived from the ACTUAL
+  // cross-section spacing used for this plan (an explicit override still
+  // wins, e.g. for a harness that wants to test an unbounded walk).
+  const explicitJump = options.ramp && Number.isFinite(options.ramp.maxGapJumpMeters)
+    ? options.ramp.maxGapJumpMeters
+    : null;
+  ramp.maxGapJumpMeters = explicitJump !== null
+    ? explicitJump
+    : steerableGapJumpMeters(spacing, ramp);
   const fairStartEnd = Number.isFinite(options.fairStartEndMeters)
     ? Math.max(0, options.fairStartEndMeters)
     : ramp.fairStartEndMeters;
@@ -235,20 +377,46 @@ export function generateCoursePlan(options = {}) {
 
   // --- Centreline: smooth bend sway, straight inside the fair-start zone. ---
   const bendPhase = random() * Math.PI * 2;
+  const bendWaveStart = Number.isFinite(ramp.bendWavelengthStartMeters) ? ramp.bendWavelengthStartMeters : 300;
+  const bendWaveEnd = Number.isFinite(ramp.bendWavelengthEndMeters) ? ramp.bendWavelengthEndMeters : 250;
+  /**
+   * INTEGRATED bend phase. The wavelength shortens with difficulty, so the
+   * phase has to be the integral of 2*pi / wavelength(d) — evaluating
+   * `d / wavelength(d)` instead adds a huge frequency chirp wherever the
+   * wavelength is shrinking, which multiplies the bend's lateral RATE and
+   * pushes the gaps outside the hand-off budget. With the integral, the
+   * local wavelength is exactly `bendWavelengthAtDistance` and the sway's
+   * slope stays inside what the hull can steer (see HANDOFF_RULE).
+   */
+  function bendPhaseAt(distance) {
+    const w0 = bendWaveStart;
+    const w1 = bendWaveEnd;
+    const rampEnd = ramp.rampDistanceMeters;
+    if (!(w0 > 0) || !(w1 > 0) || w0 === w1 || !(rampEnd > 0)) {
+      return (distance / (w0 > 0 ? w0 : 1)) * Math.PI * 2;
+    }
+    const span = w1 - w0;
+    const dR = Math.min(distance, rampEnd);
+    let phase = ((Math.PI * 2 * rampEnd) / span) * Math.log((w0 + (span * dR) / rampEnd) / w0);
+    if (distance > rampEnd) {
+      phase += (Math.PI * 2 * (distance - rampEnd)) / w1;
+    }
+    return phase;
+  }
   function centrelineAt(distance) {
     if (distance <= fairStartEnd) {
       return 0;
     }
     const d = distance - fairStartEnd;
     const fade = smoothstep(d / ramp.bendFadeMeters);
-    const progress = difficultyAtDistance(d, ramp);
     const amplitude = bendAmplitudeAtDistance(d, ramp);
-    const wavelength = lerp(220, 140, progress);
-    const wave = Math.sin((d / wavelength) * Math.PI * 2 + bendPhase);
-    const swell = Math.sin((d / (wavelength * 2.7)) * Math.PI * 2 + bendPhase * 1.7);
-    const offset = fade * (wave * 0.75 + swell * 0.25) * amplitude;
-    // Keep the channel inside the banks.
-    return clamp(offset, -channelHalfWidth * 0.55, channelHalfWidth * 0.55);
+    const phase = bendPhaseAt(d);
+    const wave = Math.sin(phase + bendPhase);
+    const swell = Math.sin(phase / BEND_SHAPE.swellRatio + bendPhase * 1.7);
+    const offset = fade * (wave * BEND_SHAPE.share + swell * BEND_SHAPE.swellShare) * amplitude;
+    // Keep the channel inside the banks (round 4: 0.6 of the half-width).
+    const bendClamp = channelHalfWidth * (Number.isFinite(ramp.bendClampFraction) ? ramp.bendClampFraction : 0.6);
+    return clamp(offset, -bendClamp, bendClamp);
   }
 
   const sectionCount = Math.floor(lengthMeters / spacing);
@@ -258,10 +426,17 @@ export function generateCoursePlan(options = {}) {
   }
 
   // --- Obstacles: groups that fill the channel beside one guaranteed gap. ---
-  // The gap position is tracked relative to the moving centreline; its random
-  // walk is clamped to the documented per-group jump limit and always keeps
-  // the gap fully inside the channel.
-  let gapRel = 0;
+  // Steerable hand-off rule (round 4): the gap centre is tracked in ABSOLUTE
+  // channel coordinates, because the hull's lateral position is absolute — a
+  // bend that swings the river sideways moves the gap in world x, so the
+  // hand-off budget has to cover the bend AND the walk together. Each
+  // consecutive group's gap-centre shift is therefore bounded to k x usable
+  // travel (k = 0.65, usable travel = spacing - 2 x hull half-length = 4.2 m
+  // -> 2.73 m). The bend eats its share of that budget; whatever is left is
+  // the walk. That keeps every gap reachable at that distance's speed while
+  // letting the bends sharpen independently.
+  let previousGapCentre = null;
+  let previousDistance = null;
   for (const section of crossSections) {
     const distance = section.distance;
     if (distance < fairStartEnd) {
@@ -273,10 +448,44 @@ export function generateCoursePlan(options = {}) {
     }
 
     const gapWidth = gapWidthAtDistance(distance, ramp);
-    const maxRel = channelHalfWidth - gapWidth / 2;
-    gapRel = clamp(gapRel + (random() * 2 - 1) * ramp.maxGapJumpMeters, -maxRel, maxRel);
-
+    // Both flanks of a gate keep at least `minFlankWidthMeters`, so EVERY
+    // gate carries the full red-port / green-starboard buoy pair (round 4).
+    const minFlankWidth = Number.isFinite(ramp.minFlankWidthMeters) ? ramp.minFlankWidthMeters : 1.5;
+    // BEND RESERVE: the most the centreline itself can slide across one
+    // cross-section spacing here. Keeping that much extra clearance from the
+    // flanks means a bend can never shove this gap's channel band outside the
+    // hand-off window of the previous gap (which would force an unreachable
+    // jump). 1.15x is the margin for the fade-in and rounding.
+    const bendReserve = bendSlopeAtDistance(distance, ramp) * spacing * 1.15;
+    const maxRel = Math.max(0, channelHalfWidth - gapWidth / 2 - minFlankWidth - bendReserve);
     const centreX = section.centreX;
+    const bandLo = centreX - maxRel;
+    const bandHi = centreX + maxRel;
+    // Hand-off budget for this pair: k x usable travel between the two
+    // groups, where the usable travel is the spacing the hull actually gets
+    // minus its own length. A pair one cross-section apart gets 2.73 m; a
+    // pair further apart gets proportionally more, because the hull has that
+    // much more river to shift across.
+    const handoff = previousGapCentre === null
+      ? null
+      : steerableGapJumpMeters(distance - previousDistance, ramp);
+    const walkStep = (random() * 2 - 1) * (handoff === null ? ramp.maxGapJumpMeters : handoff);
+    const candidate = previousGapCentre === null ? centreX : previousGapCentre + walkStep;
+    let gapCentre = clamp(candidate, bandLo, bandHi);
+    if (handoff !== null) {
+      // Intersect the hand-off window with this gap's channel band. The
+      // hand-off bound wins wherever the two overlap; the bend reserve on the
+      // band (above) keeps them overlapping in practice.
+      const lo = Math.max(bandLo, previousGapCentre - handoff);
+      const hi = Math.min(bandHi, previousGapCentre + handoff);
+      gapCentre = lo <= hi
+        ? clamp(candidate, lo, hi)
+        : (bandHi < previousGapCentre ? bandHi : bandLo);
+    }
+    const gapRel = gapCentre - centreX;
+    previousGapCentre = gapCentre;
+    previousDistance = distance;
+
     const gapLeftRel = gapRel - gapWidth / 2;
     const gapRightRel = gapRel + gapWidth / 2;
     const leftSpan = gapLeftRel - -channelHalfWidth;
@@ -354,23 +563,63 @@ export function generateCoursePlan(options = {}) {
       if (random() >= Math.min(1, expected)) continue;
       // Keep rocks clear of gate bands too (checkpoints stay visually clean).
       if (distance % gateSpacing < 6) continue;
-      // Bias the rock AWAY from the next group's gap (the gap-following
-      // bot's target within its ~60 m lookahead): the groups loop has
-      // already run, so the gap walk is known. With no nearby group the
-      // bot rides the centreline, where every rock keeps a 3.5 m clear
-      // lane, so any side is safe.
-      let side = random() < 0.5 ? -1 : 1;
-      let nextGroup = null;
+      // CORRIDOR RULE: a gap-following bot threads the line between the gap
+      // centres of the neighbouring gates (and rides the centreline outside
+      // their lookahead, where the 3.5 m clearance above already protects
+      // it). A rock parked inside that corridor would force it to swerve out
+      // of a gap it is threading — including a rock a few metres BEHIND a
+      // gate, which used to land in that gate's exit lane. So a rock keeps
+      // clear of the corridor band (gap centre +/- rockRadius, hull half
+      // width and a margin); if neither side of the channel has room, the
+      // slot is skipped.
+      const rockCentreX = centrelineAt(distance);
+      const corridor = [];
+      let previousGate = null;
+      let nextGate = null;
       for (const group of obstacles) {
-        if (group.distance > distance && group.distance <= distance + 100 &&
-            (nextGroup === null || group.distance < nextGroup.distance)) {
-          nextGroup = group;
+        if (group.distance <= distance) {
+          previousGate = group;
+          continue;
+        }
+        nextGate = group;
+        break;
+      }
+      const corridorLookahead = 80; // the bot's ~60 m lookahead plus its exit
+      if (previousGate !== null && distance - previousGate.distance <= corridorLookahead) {
+        corridor.push(previousGate.gapCentre);
+      }
+      if (nextGate !== null && nextGate.distance - distance <= corridorLookahead) {
+        corridor.push(nextGate.gapCentre);
+      }
+      if (corridor.length === 0) {
+        corridor.push(rockCentreX);
+      }
+      const corridorSafe = rockRadius + HANDOFF_RULE.hullHalfWidthMeters + 0.4;
+      const corridorLo = Math.min.apply(null, corridor) - corridorSafe;
+      const corridorHi = Math.max.apply(null, corridor) + corridorSafe;
+      const preferredSide = random() < 0.5 ? 1 : -1;
+      let chosen = null;
+      for (const side of [preferredSide, -preferredSide]) {
+        const bandLo = side > 0 ? rockCentreX + minRockRel : rockCentreX - maxRockRel;
+        const bandHi = side > 0 ? rockCentreX + maxRockRel : rockCentreX - minRockRel;
+        // The allowed pieces of this band are the parts outside the corridor.
+        const pieces = [];
+        if (bandLo < corridorLo) pieces.push([bandLo, Math.min(bandHi, corridorLo)]);
+        if (bandHi > corridorHi) pieces.push([Math.max(bandLo, corridorHi), bandHi]);
+        let best = null;
+        for (const piece of pieces) {
+          if (piece[1] - piece[0] < 0.5) continue;
+          if (best === null || piece[1] - piece[0] > best[1] - best[0]) best = piece;
+        }
+        if (best !== null) {
+          const a = Math.abs(best[0] - rockCentreX);
+          const b = Math.abs(best[1] - rockCentreX);
+          chosen = { side, lo: Math.min(a, b), hi: Math.max(a, b) };
+          break;
         }
       }
-      if (nextGroup !== null && Math.abs(nextGroup.gapCentreRel) > 1) {
-        side = nextGroup.gapCentreRel > 0 ? -1 : 1;
-      }
-      rocks.push(makeRiverRock(random, distance, centrelineAt(distance), channelHalfWidth, rockRadius, minRockRel, maxRockRel, side));
+      if (chosen === null) continue;
+      rocks.push(makeRiverRock(random, distance, rockCentreX, channelHalfWidth, rockRadius, chosen.lo, chosen.hi, chosen.side));
     }
   }
 
@@ -442,10 +691,28 @@ function minGapWidth(groups) {
   return min === Infinity ? 0 : min;
 }
 
+/**
+ * Largest ABSOLUTE gap-centre shift between consecutive groups. The hull's
+ * lateral position is absolute, so this — not the centreline-relative jump —
+ * is the distance the ship has to cover between two gates; it is what the
+ * steerable hand-off bound limits.
+ */
 function maxObservedGapJump(groups) {
   let max = 0;
   for (let i = 1; i < groups.length; i += 1) {
-    max = Math.max(max, Math.abs(groups[i].gapCentreRel - groups[i - 1].gapCentreRel));
+    max = Math.max(max, Math.abs(groups[i].gapCentre - groups[i - 1].gapCentre));
+  }
+  return max;
+}
+
+/** Largest fraction of its hand-off budget any consecutive pair uses (<= 1
+ *  when the steerable hand-off rule holds). */
+function maxObservedHandoffRatio(groups, ramp) {
+  let max = 0;
+  for (let i = 1; i < groups.length; i += 1) {
+    const handoff = steerableGapJumpMeters(groups[i].distance - groups[i - 1].distance, ramp);
+    if (!(handoff > 0)) continue;
+    max = Math.max(max, Math.abs(groups[i].gapCentre - groups[i - 1].gapCentre) / handoff);
   }
   return max;
 }
@@ -466,8 +733,11 @@ function maxCentrelineOffset(plan) {
  *   - every gap is at least minGapWidthMeters wide and fully inside the
  *     channel at its distance;
  *   - the gap's centreline-relative position never jumps more than
- *     maxGapJumpMeters between consecutive groups;
+ *     maxGapJumpMeters (k x usable travel) between consecutive groups — the
+ *     steerable hand-off rule;
  *   - no obstacle footprint intrudes into a gap;
+ *   - every gate carries an obstacle on BOTH flanks of its gap (the red-port /
+ *     green-starboard buoy pair stays legible);
  *   - the fair-start centreline is straight;
  *   - every cross-section has a passable gap (guaranteedGapAt width).
  *
@@ -477,7 +747,7 @@ export function verifyCourseFairness(plan) {
   const violations = [];
   const ramp = plan.ramp;
   const minGap = ramp.minGapWidthMeters;
-  let previousGapRel = null;
+  let previousGroup = null;
 
   for (const group of plan.obstacles) {
     if (group.distance < plan.fairStartEndMeters) {
@@ -489,17 +759,25 @@ export function verifyCourseFairness(plan) {
     if (Math.abs(group.gapCentreRel) + group.gapWidth / 2 > plan.channelHalfWidthMeters + 1e-9) {
       violations.push({ type: 'gap-outside-channel', distance: group.distance });
     }
-    // The ship follows the river's bends, so what must stay threadable is the
-    // lateral shift of the gap relative to the centreline between groups.
-    if (previousGapRel !== null && Math.abs(group.gapCentreRel - previousGapRel) > ramp.maxGapJumpMeters + 1e-9) {
-      violations.push({ type: 'gap-jump-too-large', distance: group.distance, jump: Math.abs(group.gapCentreRel - previousGapRel) });
+    // Steerable hand-off rule: the gap's ABSOLUTE centre may not shift more
+    // than k x usable travel between consecutive groups (bend + walk), so the
+    // next gap is always inside the hull's lateral reach.
+    if (previousGroup !== null) {
+      const handoff = steerableGapJumpMeters(group.distance - previousGroup.distance, ramp);
+      const shift = Math.abs(group.gapCentre - previousGroup.gapCentre);
+      if (shift > handoff + 1e-9) {
+        violations.push({ type: 'gap-jump-too-large', distance: group.distance, jump: shift, allowed: handoff });
+      }
     }
-    previousGapRel = group.gapCentreRel;
+    previousGroup = group;
 
     // Obstacles must never intrude into the gap (compare in centreline-relative
-    // coordinates; item.x is absolute).
+    // coordinates; item.x is absolute), and each flank must carry one so the
+    // gate's red/green buoy pair always reads as a pair.
     const gapLeftRel = group.gapCentreRel - group.gapWidth / 2;
     const gapRightRel = group.gapCentreRel + group.gapWidth / 2;
+    let portFlank = false;
+    let starboardFlank = false;
     for (const item of group.items) {
       const itemRel = item.x - group.centreX;
       const itemLeft = itemRel - item.width / 2;
@@ -507,6 +785,11 @@ export function verifyCourseFairness(plan) {
       if (itemRight > gapLeftRel + 1e-9 && itemLeft < gapRightRel - 1e-9) {
         violations.push({ type: 'obstacle-in-gap', distance: group.distance, obstacleX: item.x });
       }
+      if (itemRight <= gapLeftRel + 1e-9) portFlank = true;
+      if (itemLeft >= gapRightRel - 1e-9) starboardFlank = true;
+    }
+    if (!portFlank || !starboardFlank) {
+      violations.push({ type: 'gate-missing-flank', distance: group.distance });
     }
   }
 
@@ -565,6 +848,8 @@ export function verifyCourseFairness(plan) {
       densityPer100mAt2km: density2km,
       minGapWidth: minGapWidth(plan.obstacles),
       maxGapJump: maxObservedGapJump(plan.obstacles),
+      maxGapJumpAllowed: ramp.maxGapJumpMeters,
+      maxHandoffRatio: maxObservedHandoffRatio(plan.obstacles, ramp),
       maxCentrelineOffset: maxCentrelineOffset(plan),
       riverRocks: (plan.rocks || []).length
     }
@@ -575,13 +860,15 @@ export function verifyCourseFairness(plan) {
 // Three.js adapter — backward-compatible Stage 0b surface plus course data
 // ---------------------------------------------------------------------------
 
-// Visual overhaul palette: obstacles render as the sample's red/green buoys
-// in the exact slots the rock/log meshes used to occupy. The keys stay
+// Visual overhaul palette: gate obstacles render as the sample's red/green
+// buoys in the exact slots the rock/log meshes used to occupy. The keys stay
 // `rock`/`log` because they are plan-item kinds (pure logic, unchanged); the
-// colors are the buoy paints.
+// colors are the buoy paints. Round 4: the paint is chosen by GATE SIDE
+// (port/left = red, starboard/right = green), not by item kind — see the
+// obstacle loop below.
 const OBSTACLE_COLORS = Object.freeze({
-  rock: 0xf04a3e, // vivid signal-red buoy body (was the gray rock)
-  log: 0x3ecf62, // vivid signal-green buoy body (was the brown log)
+  rock: 0xf04a3e, // vivid signal-red buoy body — PORT (left of the gap)
+  log: 0x3ecf62, // vivid signal-green buoy body — STARBOARD (right of the gap)
   cap: 0xfdfdff, // white buoy cap / white rock filler
   riverRock: 0x4c5563, // dark faceted boulder (issue #8 river rocks)
   riverRockTop: 0x67707e, // lighter facet crown so the boulder reads 3D
@@ -1169,18 +1456,19 @@ export function createCourse(THREE, options = {}) {
     }
   }
 
-  // --- Obstacles: collidable river rocks + green buoys ---------------------
-  // Issue #8: rocks are rocks again. Plan items with kind 'rock' render as
-  // dark faceted boulders with a whitewater foam collar so they read
-  // against the blue channel — and kind 'log' items render as the sample's
-  // green signal buoys. Collision comes from the plan items and is
-  // completely untouched: every mesh sits at the item's own (x, distance)
-  // with the same width/height envelope the collision rectangle uses.
+  // --- Obstacles: red/green gate buoys -------------------------------------
+  // Round 4: every obstacle-group item renders as a buoy painted by GATE
+  // SIDE — port (left of the guaranteed gap) red, starboard (right) green —
+  // so each gate reads as a red/green pair, the first gate included. Flanks
+  // are never boulders any more (the plan's river-rock items still are, see
+  // below). Collision comes from the plan items and is completely untouched:
+  // every mesh sits at the item's own (x, distance) with the same
+  // width/height envelope the collision rectangle uses.
   //
-  // Issue #8 (fairness): free-standing plan.rocks (the NEW collidable river
-  // rocks) render with the same boulder treatment. Their collision footprint
-  // is documented on makeRiverRock and checked per-rock by
-  // verifyCourseFairness.
+  // Issue #8 (fairness): free-standing plan.rocks (the collidable river
+  // rocks) render as dark faceted boulders with a whitewater foam collar.
+  // Their collision footprint is documented on makeRiverRock and checked
+  // per-rock by verifyCourseFairness.
   const buoyBodyGeometry = new THREE.SphereGeometry(1.05, 16, 12);
   const buoyCapGeometry = new THREE.CylinderGeometry(0.42, 0.54, 0.4, 10);
   // Iteration 8: the sample's buoys carry a lighter RING highlight on top.
@@ -1253,18 +1541,19 @@ export function createCourse(THREE, options = {}) {
 
   for (const obstacleGroup of plan.obstacles) {
     for (const item of obstacleGroup.items) {
-      if (item.kind === 'rock') {
-        // Issue #8: rocks are rocks again — collidable boulders in the river.
-        addRiverRockMesh(item);
-        continue;
-      }
-      // Log slots keep the sample's green signal buoy.
+      // Round 4 gate paint: buoys are coloured by GATE SIDE, not by item
+      // kind. PORT (left of the gap, looking downstream) is RED, STARBOARD
+      // (right of the gap) is GREEN, and BOTH flanks always render as buoys
+      // (never boulders) so every gate reads as a red-left / green-right
+      // pair — the first gate included. Plan items, collision footprints,
+      // scoring, and audio are untouched; only the mesh material changes.
+      const portSide = item.x < obstacleGroup.gapCentre;
       const buoy = new THREE.Group();
-      const body = new THREE.Mesh(buoyBodyGeometry, buoyGreenMaterial);
+      const body = new THREE.Mesh(buoyBodyGeometry, portSide ? buoyRedMaterial : buoyGreenMaterial);
       const cap = new THREE.Mesh(buoyCapGeometry, whitePropMaterial);
       cap.position.y = 0.78;
       // Lighter ring highlight around the cap, like the sample buoys.
-      const ring = new THREE.Mesh(buoyRingGeometry, buoyGreenRingMaterial);
+      const ring = new THREE.Mesh(buoyRingGeometry, portSide ? buoyRedRingMaterial : buoyGreenRingMaterial);
       ring.position.y = 0.72;
       ring.rotation.x = Math.PI / 2;
       buoy.add(body, cap, ring);
@@ -1441,7 +1730,7 @@ export function createCourse(THREE, options = {}) {
 //   const stripped = src
 //     .replace(/^export\s+default\s+createCourse;?\s*$/m, '')
 //     .replace(/^export\s+(?=(?:const|let|var|function|class)\b)/gm, '');
-//   const mod = new Function(`${stripped}\nreturn { DIFFICULTY_RAMP, DEFAULT_SEED, createRandom, difficultyAtDistance, obstacleDensityAtDistance, gapWidthAtDistance, bendAmplitudeAtDistance, generateCoursePlan, guaranteedGapAt, measureDensity, verifyCourseFairness, createCourse, runCourseSelfTests };`)();
+//   const mod = new Function(`${stripped}\nreturn { HANDOFF_RULE, BEND_SHAPE, DIFFICULTY_RAMP, DEFAULT_SEED, createRandom, difficultyAtDistance, obstacleDensityAtDistance, gapWidthAtDistance, bendAmplitudeAtDistance, bendWavelengthAtDistance, bendSlopeAtDistance, usableTravelMeters, steerableGapJumpMeters, generateCoursePlan, guaranteedGapAt, measureDensity, verifyCourseFairness, createCourse, runCourseSelfTests };`)();
 //   const results = mod.runCourseSelfTests();
 //   for (const r of results) {
 //     console.log(`${r.ok ? 'PASS' : 'FAIL'} ${r.name}${r.ok ? '' : `: ${r.error}`}`);
@@ -1622,15 +1911,142 @@ export function runCourseSelfTests() {
     }
   });
 
-  test('density ramp: 0 groups/100 m at start, meaningful density at 2 km', () => {
+  test('density ramp: 0 groups/100 m at start, harder 4.0/100 m at 2 km (round 4)', () => {
     assert(obstacleDensityAtDistance(0, DIFFICULTY_RAMP) === 0, 'density at 0 m must be 0');
-    assert(Math.abs(obstacleDensityAtDistance(1000, DIFFICULTY_RAMP) * 100 - 1.5) < 1e-9, 'density at 1 km must be 1.5/100 m');
-    assert(Math.abs(obstacleDensityAtDistance(2000, DIFFICULTY_RAMP) * 100 - 3) < 1e-9, 'density at 2 km must be 3/100 m');
+    assert(Math.abs(obstacleDensityAtDistance(1000, DIFFICULTY_RAMP) * 100 - 2.0) < 1e-9, 'density at 1 km must be 2.0/100 m');
+    assert(Math.abs(obstacleDensityAtDistance(2000, DIFFICULTY_RAMP) * 100 - 4.0) < 1e-9, 'density at 2 km must be 4/100 m');
     const start = measureDensity(defaultPlan, 0, 250);
     const far = measureDensity(defaultPlan, 2000, 2500);
     assert(start === 0, `fair start must be empty, measured ${start}/100 m`);
-    assert(far >= 1.8, `2 km region must be dense, measured ${far}/100 m (expected ~3.0)`);
+    assert(far >= 2.6, `2 km region must be dense, measured ${far}/100 m (expected ~4.0)`);
     assert(far >= 8 * Math.max(start, 0.0001), 'density at 2 km must be meaningfully higher than at 0 m');
+  });
+
+  test('round 4 difficulty numbers: gap 3.4 m at 2 km, 3.2 m floor, bends up', () => {
+    assert(DIFFICULTY_RAMP.end.obstaclesPer100m === 4.0, '2 km density must be 4.0/100 m');
+    assert(DIFFICULTY_RAMP.end.gapWidthMeters === 3.4, '2 km gap width must be 3.4 m');
+    assert(DIFFICULTY_RAMP.minGapWidthMeters === 3.2, 'min gap must be 3.2 m');
+    assert(Math.abs(gapWidthAtDistance(0, DIFFICULTY_RAMP) - 9.0) < 1e-9, 'gap at 0 m must be 9 m');
+    assert(Math.abs(gapWidthAtDistance(2000, DIFFICULTY_RAMP) - 3.4) < 1e-9, 'gap at 2 km must be 3.4 m');
+    assert(Math.abs(gapWidthAtDistance(5000, DIFFICULTY_RAMP) - 3.4) < 1e-9, 'gap beyond 2 km must hold at 3.4 m');
+    // Bends are harder than the pre-round-4 2.0 m -> 6.0 m sway.
+    assert(bendAmplitudeAtDistance(0, DIFFICULTY_RAMP) > 2.0, 'start bend amplitude must be up');
+    assert(bendAmplitudeAtDistance(2000, DIFFICULTY_RAMP) > 6.0, '2 km bend amplitude must be up');
+    const farBends = reportMaxOffset(defaultPlan);
+    assert(farBends > 3.0, `centreline must bend measurably harder, measured ${farBends}`);
+  });
+
+  test('steerable hand-off: gap centre shifts at most k x usable travel', () => {
+    // usable travel = spacing - 2 x hull half-length = 10 - 5.8 = 4.2 m.
+    assert(Math.abs(usableTravelMeters(10) - 4.2) < 1e-9, `usable travel must be 4.2 m, got ${usableTravelMeters(10)}`);
+    const bound = steerableGapJumpMeters(10, DIFFICULTY_RAMP);
+    assert(Math.abs(bound - 0.65 * 4.2) < 1e-9, `hand-off bound must be k x usable travel, got ${bound}`);
+    assert(Math.abs(DIFFICULTY_RAMP.maxGapJumpMeters - bound) < 1e-9, 'ramp bound must be k x usable travel');
+    assert(Math.abs(defaultPlan.ramp.maxGapJumpMeters - bound) < 1e-9, 'plan ramp bound must be k x usable travel');
+    // The bound has to stay inside the steering response's reach (lateral
+    // reach per metre of travel = 0.9 > k = 0.65).
+    assert(HANDOFF_RULE.steerableHandoffFactor < HANDOFF_RULE.lateralReachPerMeter, 'hand-off factor must fit inside the steering reach');
+    // Wider-spaced groups have proportionally more usable travel.
+    assert(steerableGapJumpMeters(20, DIFFICULTY_RAMP) > bound, 'wider spacing must allow a larger hand-off');
+    // Every consecutive pair on every seed obeys its own spacing-derived
+    // bound, measured on the ABSOLUTE gap centre (what the hull must travel).
+    let adjacentMax = 0;
+    for (let seed = 1; seed <= 25; seed += 1) {
+      const plan = generateCoursePlan({ seed });
+      const groups = plan.obstacles;
+      for (let i = 1; i < groups.length; i += 1) {
+        const spacing = groups[i].distance - groups[i - 1].distance;
+        const allowed = steerableGapJumpMeters(spacing, plan.ramp);
+        const shift = Math.abs(groups[i].gapCentre - groups[i - 1].gapCentre);
+        assert(shift <= allowed + 1e-9, `seed ${seed}: gap hand-off ${shift} m at ${groups[i].distance} m exceeds ${allowed} m`);
+        if (spacing === plan.crossSectionSpacingMeters) {
+          adjacentMax = Math.max(adjacentMax, shift);
+        }
+      }
+    }
+    // The walk uses the room the old 1.5 m bound refused.
+    assert(adjacentMax > 1.5, `adjacent gates should now shift more than the old 1.5 m bound, observed ${adjacentMax}`);
+    // A custom spacing re-derives the bound from that spacing.
+    const tight = generateCoursePlan({ seed: 3, crossSectionSpacingMeters: 8 });
+    assert(Math.abs(tight.ramp.maxGapJumpMeters - 0.65 * (8 - 5.8)) < 1e-9, 'bound must follow the actual spacing');
+    const tightReport = verifyCourseFairness(tight);
+    assert(tightReport.ok, `tight-spacing plan must stay fair: ${JSON.stringify(tightReport.violations.slice(0, 3))}`);
+  });
+
+  test('every gate carries both flanks (red port / green starboard pair)', () => {
+    for (const seed of [1, 7, 13, 25]) {
+      const plan = generateCoursePlan({ seed });
+      for (const group of plan.obstacles) {
+        const gapLeftRel = group.gapCentreRel - group.gapWidth / 2;
+        const gapRightRel = group.gapCentreRel + group.gapWidth / 2;
+        let port = 0;
+        let starboard = 0;
+        for (const item of group.items) {
+          const itemRel = item.x - group.centreX;
+          if (itemRel + item.width / 2 <= gapLeftRel + 1e-9) port += 1;
+          if (itemRel - item.width / 2 >= gapRightRel - 1e-9) starboard += 1;
+        }
+        assert(port === 1 && starboard === 1, `seed ${seed}: gate at ${group.distance} m has ${port} port / ${starboard} starboard flanks`);
+      }
+    }
+  });
+
+  test('gate buoys are painted by side: port red, starboard green, never boulders', () => {
+    const { THREE } = createStubThree();
+    const course = createCourse(THREE, { seed: DEFAULT_SEED });
+    const plan = course.getPlan();
+    const buoyRed = OBSTACLE_COLORS.rock;
+    const buoyGreen = OBSTACLE_COLORS.log;
+    const boulder = OBSTACLE_COLORS.riverRock;
+    // Every mesh/buoy group the adapter tags with `userData.obstacle`: a gate
+    // buoy group (children, no material) or a river-rock boulder (mesh).
+    const tagged = [];
+    const walk = (node) => {
+      for (const child of node.children || []) {
+        if (child.userData && child.userData.obstacle) tagged.push(child);
+        if (child.children && child.children.length) walk(child);
+      }
+    };
+    walk(course.group);
+    const groupItems = new Set();
+    for (const group of plan.obstacles) for (const item of group.items) groupItems.add(item);
+    const buoysByDistance = new Map();
+    let rockBoulders = 0;
+    for (const node of tagged) {
+      const obstacle = node.userData.obstacle;
+      if (obstacle.kind === 'river-rock') {
+        assert(node.material && node.material.color === boulder, `river rock at ${obstacle.distance} m must stay a boulder`);
+        rockBoulders += 1;
+        continue;
+      }
+      if (!groupItems.has(obstacle)) continue;
+      // A gate flank is ALWAYS a buoy group (body + cap + ring), never a boulder.
+      assert(node.children.length >= 3, `gate at ${obstacle.distance} m rendered a boulder instead of a buoy`);
+      const body = node.children[0];
+      const color = body.material ? body.material.color : undefined;
+      assert(color === buoyRed || color === buoyGreen, `gate buoy at ${obstacle.distance} m has an unexpected paint ${color}`);
+      if (!buoysByDistance.has(obstacle.distance)) buoysByDistance.set(obstacle.distance, []);
+      buoysByDistance.get(obstacle.distance).push({ color, item: obstacle });
+    }
+    assert(buoysByDistance.size === plan.obstacles.length, 'every gate must carry buoys');
+    for (const group of plan.obstacles) {
+      const buoys = buoysByDistance.get(group.distance);
+      assert(buoys && buoys.length === 2, `gate at ${group.distance} m must carry exactly two buoys, got ${buoys ? buoys.length : 0}`);
+      const port = buoys.find((entry) => entry.item.x < group.gapCentre);
+      const starboard = buoys.find((entry) => entry.item.x > group.gapCentre);
+      assert(port && port.color === buoyRed, `gate at ${group.distance} m: port (left) buoy must be red`);
+      assert(starboard && starboard.color === buoyGreen, `gate at ${group.distance} m: starboard (right) buoy must be green`);
+    }
+    // The first gate reads red-left / green-right.
+    const first = plan.obstacles[0];
+    const firstBuoys = buoysByDistance.get(first.distance);
+    const left = firstBuoys.find((entry) => entry.item.x < first.gapCentre);
+    const right = firstBuoys.find((entry) => entry.item.x > first.gapCentre);
+    assert(left.color === buoyRed && right.color === buoyGreen, 'first gate must read red-left / green-right');
+    // Free-standing river rocks are still boulders, one boulder each.
+    assert((plan.rocks || []).length > 0, 'expected river rocks to remain');
+    assert(rockBoulders === plan.rocks.length, `expected ${plan.rocks.length} boulders, got ${rockBoulders}`);
+    course.dispose();
   });
 
   test('fair-start zone is bot-safe: empty, straight, full-width passage', () => {
@@ -1656,15 +2072,37 @@ export function runCourseSelfTests() {
     }
   });
 
-  test('gap invariants: width floor and jump limit across all groups', () => {
+  test('gap invariants: width floor and steerable hand-off across all groups', () => {
     const report = verifyCourseFairness(defaultPlan);
     assert(report.measurements.minGapWidth >= defaultPlan.ramp.minGapWidthMeters - 1e-9, 'gap narrower than floor');
-    assert(report.measurements.maxGapJump <= defaultPlan.ramp.maxGapJumpMeters + 1e-9, 'gap jump exceeds limit');
+    assert(report.measurements.maxHandoffRatio <= 1 + 1e-9, `hand-off ratio ${report.measurements.maxHandoffRatio} exceeds 1`);
   });
 
-  test('bends vary over distance', () => {
+  test('bends vary over distance and stay inside the steering budget', () => {
     assert(defaultPlan.crossSections.length > 100, 'expected a long course for bend checks');
     assert(reportMaxOffset(defaultPlan) > 1.0, 'centreline must bend measurably');
+    // The bend's lateral RATE has to fit the hull's steering reach (0.9 m of
+    // sideways travel per metre downstream), otherwise no gap on the bend is
+    // reachable however small the walk is.
+    for (const [label, ramp] of [
+      ['start', { ...DIFFICULTY_RAMP, rampDistanceMeters: 2000 }],
+      ['ramp end', DIFFICULTY_RAMP]
+    ]) {
+      const slope = bendSlopeAtDistance(label === 'start' ? 0 : 2000, ramp);
+      assert(slope < HANDOFF_RULE.lateralReachPerMeter, `bend slope ${slope} at ${label} exceeds the steering reach`);
+    }
+    // The measured centreline rate across one cross-section, every seed.
+    let worstRate = 0;
+    for (let seed = 1; seed <= 25; seed += 1) {
+      const plan = generateCoursePlan({ seed });
+      const sections = plan.crossSections;
+      for (let i = 1; i < sections.length; i += 1) {
+        const rate = Math.abs(sections[i].centreX - sections[i - 1].centreX) / plan.ramp.crossSectionSpacingMeters;
+        worstRate = Math.max(worstRate, rate);
+        assert(rate < HANDOFF_RULE.lateralReachPerMeter, `seed ${seed}: bend rate ${rate} m/m at ${sections[i].distance} m exceeds the steering reach`);
+      }
+    }
+    assert(worstRate > 0.05, `bends should still be visible, measured rate ${worstRate}`);
   });
 
   test('gates/checkpoints are consumable plan data', () => {
