@@ -40,18 +40,42 @@ function stripModuleSyntax(source) {
 
 function loadScoresModule() {
   const source = stripModuleSyntax(sourceText('src/scores.js'));
-  return new Function(
-    `${source}\nreturn { createScoreStore, normalizeInitials, rankEntries, gameOverSummary };`
+  const exports = [
+    'createScoreStore',
+    'normalizeInitials',
+    'rankEntries',
+    'gameOverSummary'
+  ];
+  const loaded = new Function(
+    `${source}\nreturn { createScoreStore: createScoreStore, normalizeInitials: normalizeInitials, rankEntries: rankEntries, gameOverSummary: gameOverSummary };`
   )();
+  for (let index = 0; index < exports.length; index += 1) {
+    const name = exports[index];
+    if (typeof loaded[name] !== 'function') {
+      throw new Error(`src/scores.js export missing after module strip: ${name}`);
+    }
+  }
+  return loaded;
 }
 
 function loadMainModule() {
   const source = stripModuleSyntax(sourceText('src/main.js'));
-  return new Function(`${source}\nreturn { GameState, createGame };`)();
+  const loaded = new Function(
+    `${source}\nreturn { GameState: GameState, createGame: createGame };`
+  )();
+  if (typeof loaded.createGame !== 'function') {
+    throw new Error('src/main.js export missing after module strip: createGame');
+  }
+  return loaded;
 }
 
-const { createScoreStore, normalizeInitials, rankEntries, gameOverSummary } = loadScoresModule();
-const { createGame } = loadMainModule();
+var scoresModule = loadScoresModule();
+var mainModule = loadMainModule();
+var createScoreStore = scoresModule.createScoreStore;
+var normalizeInitials = scoresModule.normalizeInitials;
+var rankEntries = scoresModule.rankEntries;
+var gameOverSummary = scoresModule.gameOverSummary;
+var createGame = mainModule.createGame;
 
 const testResults = [];
 
