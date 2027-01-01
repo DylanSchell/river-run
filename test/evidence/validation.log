@@ -1,0 +1,23 @@
+JSC syntax check
+command: osascript -l JavaScript test/check-syntax.js
+PASS src/main.js
+PASS src/scene.js
+PASS src/water.js
+PASS src/ship.js
+PASS src/course.js
+PASS src/audio.js
+PASS src/scores.js
+PASS src/app.js
+PASS test/run.js
+PASS test/check-syntax.js
+10/10 authored JavaScript files parsed by JSC
+
+Headless logic harness
+command: osascript -l JavaScript test/run.js
+PASS boot exposes boot and running states
+PASS lifecycle hooks fire in start, level, score-table order
+PASS score updates notify the score-table hook
+PASS game over emits the final lifecycle payload
+PASS restart resets the run and emits lifecycle hooks
+PASS invalid transitions leave state and hooks unchanged
+6/6 logic tests passed

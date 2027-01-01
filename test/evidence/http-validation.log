@@ -1,0 +1,19 @@
+server: python3 -m http.server (bound to an available localhost port)
+base: local HTTP server (loopback only)
+
+200 /index.html
+200 /src/main.js
+200 /src/scene.js
+200 /src/water.js
+200 /src/ship.js
+200 /src/course.js
+200 /src/audio.js
+200 /src/scores.js
+200 /src/app.js
+200 /vendor/three/three.module.min.js
+200 /vendor/three/three.core.min.js
+200 /vendor/three/three.module.js
+200 /vendor/three/three.core.js
+200 /vendor/three/LICENSE
+200 /vendor/three/package.json
+200 /assets/voice/MANIFEST.md
