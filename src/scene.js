@@ -22,28 +22,31 @@ export function createScene(THREE, options = {}) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
-  const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 400);
+  // Iteration 7: LOW-FOV PERSPECTIVE camera with a ~30 degree tilt. The
+  // sample's view has real parallax (tree sides, receding bank edges, shadow
+  // directions); a flat orthographic top-down could not show that. The long
+  // focal length keeps the ribbon readable and the framing close to the old
+  // ortho width; the direction gate (terrain top, wake bottom, bow
+  // up-screen) is verified by projection math and captures.
+  const camera = new THREE.PerspectiveCamera(22, 1, 0.1, 600);
 
   // Sample-matched framing: the sample's channel (24 m wide) reads as
   // ~18% of a 680x380 frame, which pins the visible world width at ~133 m
-  // and the view height at ~75 m at this aspect. Only the view height
-  // changes — course plan geometry and collision are untouched. (The
-  // camera pitch and the ship's fixed z were tuned earlier.)
-  const viewHeight = options.viewHeight ?? 75;
+  // and the view height at ~75 m at this aspect. With the perspective
+  // camera the same framing is reached by distance: at 22 deg vertical FOV
+  // a ~235 m distance gives ~91 m of view height at 1280x800.
   const followFactor = options.followFactor ?? 0.08;
+  const cameraDistance = options.cameraDistance ?? 235;
 
-  // Top-down rig with a STRONGER TILT (iteration 6): the sample camera has
-  // a clearly angled view with visible depth/parallax (tree sides and cast
-  // shadows read). Orthographic projection is kept (framing/collision
-  // unaffected); the camera sits downstream (+z) of its look target so the
-  // view leans down-frame. TILT_OFFSET 50 over 120 m height ≈ 22.6° — the
-  // ribbon stays fully readable and the direction gate (terrain top, wake
-  // bottom, bow up-screen) is preserved; verified by projection math and
-  // captures.
+  // Top-down rig with a STRONG PERSPECTIVE TILT (iteration 7): ~30 degrees
+  // off vertical, far enough that tree sides, bank edges, and shadow
+  // directions read with parallax like the sample. The camera sits
+  // downstream (+z) of its look target so the view leans down-frame; the
+  // direction gate (terrain top, wake bottom, bow up-screen) is preserved.
   const cameraPivot = new THREE.Group();
   cameraPivot.name = 'camera-rig';
-  const TILT_OFFSET = 50; // metres of downstream offset over 120 m height (~22.6 deg)
-  camera.position.set(0, 120, TILT_OFFSET);
+  const tiltRad = (30 * Math.PI) / 180;
+  camera.position.set(0, cameraDistance * Math.cos(tiltRad), cameraDistance * Math.sin(tiltRad));
   camera.lookAt(0, 0, 0);
   cameraPivot.add(camera);
   scene.add(cameraPivot);
@@ -97,10 +100,7 @@ export function createScene(THREE, options = {}) {
     const width = window.innerWidth;
     const height = window.innerHeight;
     const aspect = width / height;
-    camera.left = -(viewHeight * aspect) / 2;
-    camera.right = (viewHeight * aspect) / 2;
-    camera.top = viewHeight / 2;
-    camera.bottom = -viewHeight / 2;
+    camera.aspect = aspect;
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height, false);

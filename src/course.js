@@ -618,28 +618,27 @@ export function createCourse(THREE, options = {}) {
   }
   addContourRings();
 
-  // Long sweeping contour STROKES (iteration 6): the sample's contour
-  // lines sweep ACROSS the banks — roughly perpendicular to the channel,
-  // flowing in X with a gentle Z drift — like topographic lines crossing a
-  // slope. The previous version ran them ALONG Z, which read as vertical
-  // rain. Each stroke is a chain of short flat tube segments following a
-  // slow sine drift in Z as it crosses the bank in X.
+  // Long sweeping contour STROKES (iteration 7): the sample's curves hug
+  // the WATERLINE and are denser near the channel. Strokes now start close
+  // to the painted waterline (2-14 m out) and sweep across with a gentle
+  // Z drift; most strokes live in the near-channel band, fewer wander far.
   const contourStrokeGeometries = [];
   function addContourStrokes() {
-    const strokeCount = 90;
+    const strokeCount = 110;
     for (let i = 0; i < strokeCount; i += 1) {
       const side = i % 2 === 0 ? -1 : 1;
       const seed = (plan.seed ^ (0x5de5 ^ (i * 2246822519))) >>> 0;
-      // Start just outside the waterline so strokes hug the bank they
-      // cross, and sweep inward-to-outward (or outward-to-inward) in X.
-      const innerEdge = visualHalfWidth + 4;
-      const spanM = 26 + hash01(seed + 3) * 42;
-      const startX = side * (innerEdge + hash01(seed + 6) * 10);
+      // Bias placement toward the channel edge: 70% of strokes start within
+      // 8 m of the waterline, the rest spread further out.
+      const nearBand = hash01(seed + 7) < 0.7;
+      const startOut = nearBand ? 2 + hash01(seed + 6) * 6 : 8 + hash01(seed + 6) * 18;
+      const innerEdge = visualHalfWidth + 1.5;
+      const spanM = 22 + hash01(seed + 3) * 38;
+      const startX = side * (innerEdge + startOut);
       const baseZ = bankCenterZ + bankLength / 2 - hash01(seed + 2) * bankLength;
-      const driftAmp = 3 + hash01(seed + 4) * 7;
+      const driftAmp = 2.5 + hash01(seed + 4) * 6;
       const driftPhase = hash01(seed + 5) * Math.PI * 2;
       const segments = 16;
-      const segLen = spanM / segments;
       for (let s = 0; s < segments; s += 1) {
         const t0 = s / segments;
         const t1 = (s + 1) / segments;
@@ -723,36 +722,41 @@ export function createCourse(THREE, options = {}) {
         const x = side * (fieldInner + 9 + column * 10 + xJitter);
 
         if (roll < 0.68) {
-          // White sphere tree clusters (~68%): iteration 6 reads the sample
-          // as INDIVIDUAL spheres on visible thin trunks with generous
-          // spacing — 1-2 trees per cell (was 2-4 crowding into one mass),
-          // smaller crowns, thin dark trunks.
+          // White sphere tree clusters (~68%): iteration 7 reads the sample
+          // as TREES — canopy silhouette plus visible trunk at the angled
+          // camera. Crowns ride HIGH on longer trunks (the trunk stays
+          // visible beside/below the crown even at 30 deg tilt), crowns are
+          // slightly squashed so their silhouette reads, and crown sizes
+          // vary widely. Some clusters hug the waterline column.
           const blobs = 1 + Math.floor(hash01(cellSeed + 3) * 2);
           for (let blob = 0; blob < blobs; blob += 1) {
-            const radius = 1.1 + hash01(cellSeed + 10 + blob * 7) * 1.0;
+            // Wide size variety: small saplings up to big crowns.
+            const radius = 0.8 + hash01(cellSeed + 10 + blob * 7) * 1.5;
             // Generous spread: each crown sits well clear of its neighbour
             // so the gaps between trees read against the snow.
             const blobX = x + (hash01(cellSeed + 30 + blob * 3) - 0.5) * 7.0;
             const blobZ = z + (hash01(cellSeed + 40 + blob * 5) - 0.5) * 7.0;
             addContactShadow(blobX, blobZ + 0.3, radius * 1.05);
-            // Visible trunk: thin and dark, tall enough that the crown
-            // rides clearly above the snow.
-            const trunkHeight = 1.1 + radius * 0.55;
+            // LONG visible trunk: tall enough that trunk + canopy separate
+            // visually at this tilt, like the sample's stem-top spheres.
+            const trunkHeight = 2.2 + radius * 0.9;
             const leanA = hash01(cellSeed + 50 + blob * 11) * Math.PI * 2;
-            const lean = radius * 0.4;
+            const lean = radius * 0.3;
             const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
             trunk.position.set(blobX, 0.3 + trunkHeight * 0.5, blobZ);
             trunk.scale.set(1, trunkHeight, 1);
             group.add(trunk);
-            // Shaded under-lobe: a slightly darker sphere peeking out from
-            // under the crown gives it a crisp, shaded bottom edge.
+            // Shaded under-lobe: a slightly darker squashed sphere peeking
+            // out from under the crown gives it a crisp shaded bottom edge.
             const under = new THREE.Mesh(treeGeometry, treeShadeMaterial);
-            under.position.set(blobX + Math.cos(leanA) * lean, 0.55 + radius * 0.62, blobZ + Math.sin(leanA) * lean);
-            under.scale.setScalar(radius * 0.96);
+            under.position.set(blobX + Math.cos(leanA) * lean, 0.3 + trunkHeight + radius * 0.42, blobZ + Math.sin(leanA) * lean);
+            under.scale.set(radius * 0.96, radius * 0.78, radius * 0.96);
             group.add(under);
             const crown = new THREE.Mesh(treeGeometry, treeMaterial);
-            crown.position.set(blobX + Math.cos(leanA) * lean, 0.8 + radius * 0.78, blobZ + Math.sin(leanA) * lean);
-            crown.scale.setScalar(radius * 0.8);
+            crown.position.set(blobX + Math.cos(leanA) * lean, 0.3 + trunkHeight + radius * 0.55, blobZ + Math.sin(leanA) * lean);
+            // Squashed crown: wider than tall so the silhouette reads as a
+            // canopy instead of a ball from the angled camera.
+            crown.scale.set(radius, radius * 0.72, radius);
             crown.castShadow = true;
             group.add(crown);
           }
@@ -776,7 +780,7 @@ export function createCourse(THREE, options = {}) {
           roof.castShadow = true;
           group.add(house);
         } else {
-          // Small dark accents (~25%): faceted rocks or slim marker posts.
+          // Small dark accents (~20%): faceted rocks or slim marker posts.
           if (hash01(cellSeed + 8) < 0.6) {
             const rock = new THREE.Mesh(rockGeometry, rockMaterial);
             rock.position.set(x, 0.42, z);
@@ -791,6 +795,51 @@ export function createCourse(THREE, options = {}) {
             post.rotation.z = (hash01(cellSeed + 9) - 0.5) * 0.25;
             addContactShadow(x, z, 0.55);
             group.add(post);
+          }
+        }
+
+        // Iteration 7: a DENSER BAND of smaller props within ~15 m of the
+        // waterline on both banks — the sample's banks are richer with
+        // small spheres/rocks hugging the channel. Deterministic per cell,
+        // never landing in water (inner edge stays 2.5 m past the painted
+        // waterline overlap).
+        if (column === 0) {
+          const bandSeed = (cellSeed ^ 0x9e3779b9) >>> 0;
+          const bandCount = 2 + Math.floor(hash01(bandSeed) * 3);
+          for (let k = 0; k < bandCount; k += 1) {
+            const bx = side * (fieldInner + 2.5 + hash01(bandSeed + 1 + k * 5) * 12);
+            const bz = z + (hash01(bandSeed + 2 + k * 5) - 0.5) * cellSize * 0.8;
+            const pick = hash01(bandSeed + 3 + k * 5);
+            if (pick < 0.55) {
+              // Small white sphere on a short trunk — a young tree.
+              const r2 = 0.45 + hash01(bandSeed + 4 + k * 5) * 0.5;
+              const th = 1.0 + r2 * 0.8;
+              const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
+              trunk.position.set(bx, 0.3 + th * 0.5, bz);
+              trunk.scale.set(0.8, th, 0.8);
+              group.add(trunk);
+              const crown = new THREE.Mesh(treeGeometry, treeMaterial);
+              crown.position.set(bx, 0.3 + th + r2 * 0.45, bz);
+              crown.scale.set(r2, r2 * 0.75, r2);
+              crown.castShadow = true;
+              group.add(crown);
+              addContactShadow(bx, bz, r2 * 1.1);
+            } else if (pick < 0.85) {
+              // Small dark rock.
+              const rock = new THREE.Mesh(rockGeometry, rockMaterial);
+              rock.position.set(bx, 0.36, bz);
+              rock.scale.setScalar(0.5 + hash01(bandSeed + 4 + k * 5) * 0.7);
+              rock.rotation.y = hash01(bandSeed + 4 + k * 5) * Math.PI;
+              addContactShadow(bx, bz, 0.5);
+              rock.castShadow = true;
+              group.add(rock);
+            } else {
+              // Tiny white sphere pebble.
+              const pebble = new THREE.Mesh(treeGeometry, treeShadeMaterial);
+              pebble.position.set(bx, 0.34, bz);
+              pebble.scale.set(0.35, 0.28, 0.35);
+              group.add(pebble);
+            }
           }
         }
       }
