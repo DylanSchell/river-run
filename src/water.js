@@ -244,10 +244,11 @@ export function createWater(THREE, options = {}) {
     uniforms: {
       uTime: { value: 0 },
       uScroll: { value: 0 },
-      // Sample-matched pale washed cornflower (iteration 4b: one more step
-      // paler and desaturated than 4a): a light powder-blue with white
-      // painterly streaks like the sample's mid-water tone.
-      uWaterColor: { value: new THREE.Color(options.waterColor ?? 0xa9c6f5) }
+      // Sample-read water tone (iteration 5): pixel-sampled the reference
+      // mid-water at RGB(79,149,253) — a DISTINCTLY blue medium cornflower,
+      // clearly readable as water against the white banks. Iteration 4's
+      // 0xa9c6f5 was over-corrected to nearly white.
+      uWaterColor: { value: new THREE.Color(options.waterColor ?? 0x4f95fd) }
     },
     vertexShader: RIVER_VERTEX_SHADER,
     fragmentShader: RIVER_FRAGMENT_SHADER

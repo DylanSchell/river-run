@@ -44,7 +44,7 @@
 export const DIFFICULTY_RAMP = Object.freeze({
   /** Density and gap width at the run start (0 m). */
   start: Object.freeze({
-    obstaclesPer100m: 0.0,
+    obstaclesPer100m: 1.4,
     gapWidthMeters: 9.0
   }),
   /** Density and gap width at the reference far distance (2 km). */
@@ -59,10 +59,13 @@ export const DIFFICULTY_RAMP = Object.freeze({
   /** Maximum lateral jump of the gap (relative to the centreline) between
    *  consecutive obstacle groups. */
   maxGapJumpMeters: 1.5,
-  /** Straight, obstacle-free, full-width fair-start zone for bots. */
-  fairStartEndMeters: 250,
+  /** Straight, obstacle-free, full-width fair-start zone for bots.
+   *  Iteration 5: shortened from 250 m so the first buoy groups appear in
+   *  the first minute of play (the sample shows buoys early); the zone is
+   *  still fully empty and straight for the bot crash test. */
+  fairStartEndMeters: 150,
   /** Meters over which the bend sway fades in after the fair start. */
-  bendFadeMeters: 150,
+  bendFadeMeters: 120,
   /** Cross-section spacing used for generation and fairness checks. */
   crossSectionSpacingMeters: 10
 });
@@ -113,7 +116,11 @@ export function difficultyAtDistance(distanceMeters, ramp) {
 
 /**
  * Obstacle spawn density (obstacle groups per meter) at a distance.
- * 0 m -> 0 groups/100 m; 1 km -> 1.5; 2 km -> 3 groups/100 m.
+ * Iteration 5: a gentle early ramp (1.4 groups/100 m just past the fair
+ * start) so buoys appear within the first ~30-40 s of play, climbing to
+ * the documented 3 groups/100 m at 2 km. The fair-start zone itself stays
+ * empty via the per-section skip in generateCoursePlan, independent of
+ * this curve.
  */
 export function obstacleDensityAtDistance(distanceMeters, ramp) {
   const progress = difficultyAtDistance(distanceMeters, ramp);
@@ -446,8 +453,8 @@ export function verifyCourseFairness(plan) {
 // `rock`/`log` because they are plan-item kinds (pure logic, unchanged); the
 // colors are the buoy paints.
 const OBSTACLE_COLORS = Object.freeze({
-  rock: 0xe8413c, // red buoy body (was the gray rock)
-  log: 0x35b25a, // green buoy body (was the brown log)
+  rock: 0xf04a3e, // vivid signal-red buoy body (was the gray rock)
+  log: 0x3ecf62, // vivid signal-green buoy body (was the brown log)
   cap: 0xfdfdff, // white buoy cap / white rock filler
   snow: 0xf3f7fb // snow terrain
 });
@@ -580,11 +587,15 @@ export function createCourse(THREE, options = {}) {
   buildBankField(-1);
   buildBankField(1);
 
-  // Contour RINGS: the sample's snow is marked with short CONCENTRIC ring
-  // outlines hugging the tree/house clusters in the ground plane — never
-  // long vertical lines. Each seeded cluster centre gets 2-4 thin closed
-  // torus rings at growing radii, sunk into the snow so only their tops
-  // peek through as thin terrain contours around the props.
+  // Contour STROKES + RINGS (iteration 5): the sample's signature snow
+  // marking is LONG CURVED contour lines sweeping across the banks (top-
+  // left and right of the frame), not just rings around clusters. Each
+  // seeded cluster centre still gets 2-4 thin nested rings, and each cell
+  // ALSO gets a long sweeping polyline stroke (flat tube of small
+  // cylinders following a gentle sine sweep in the ground plane) so the
+  // banks read with the sample's contour-line texture at every run
+  // distance. All deterministic, purely visual, sunk just under the snow
+  // so only their tops peek through.
   const contourRingGeometries = [];
   function addContourRings() {
     const ringCount = 150;
@@ -618,6 +629,47 @@ export function createCourse(THREE, options = {}) {
     }
   }
   addContourRings();
+
+  // Long sweeping contour STROKES: one per scatter column band, each a
+  // chain of short flat tube segments following a slow sine sweep in the
+  // ground plane. Denser than the rings and spread over the whole visible
+  // bank so they read at ANY run distance (the rings alone were sparse
+  // enough to miss CoS's late-run window).
+  const contourStrokeGeometries = [];
+  function addContourStrokes() {
+    const strokeCount = 90;
+    for (let i = 0; i < strokeCount; i += 1) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const seed = (plan.seed ^ (0x5de5 ^ (i * 2246822519))) >>> 0;
+      const columnStep = Math.floor(hash01(seed) * 8);
+      const baseX = side * (visualHalfWidth + 8 + columnStep * 8.5 + (hash01(seed + 1) - 0.5) * 6);
+      const startZ = bankCenterZ + bankLength / 2 - hash01(seed + 2) * bankLength;
+      const lengthM = 26 + hash01(seed + 3) * 40;
+      const sweepAmp = 2.5 + hash01(seed + 4) * 4.5;
+      const sweepPhase = hash01(seed + 5) * Math.PI * 2;
+      const segments = 14;
+      const segLen = lengthM / segments;
+      for (let s = 0; s < segments; s += 1) {
+        const t0 = s / segments;
+        const t1 = (s + 1) / segments;
+        const x0 = baseX + Math.sin(t0 * Math.PI * 2 + sweepPhase) * sweepAmp;
+        const x1 = baseX + Math.sin(t1 * Math.PI * 2 + sweepPhase) * sweepAmp;
+        const z0 = startZ - t0 * lengthM;
+        const z1 = startZ - t1 * lengthM;
+        const dx = x1 - x0;
+        const dz = z1 - z0;
+        const segLength = Math.hypot(dx, dz);
+        const seg = new THREE.CylinderGeometry(0.14, 0.14, segLength * 1.06, 5);
+        seg.rotateX(Math.PI / 2); // lay the cylinder along +z
+        const mesh = new THREE.Mesh(seg, contourMaterial);
+        mesh.position.set((x0 + x1) / 2, 0.27, (z0 + z1) / 2);
+        mesh.rotation.y = Math.atan2(dx, dz);
+        group.add(mesh);
+        contourStrokeGeometries.push(seg);
+      }
+    }
+  }
+  addContourStrokes();
 
   // Deterministic decoration scatter: white sphere TREES (visible trunk +
   // sphere crown, upright, grounded by a contact shadow), tiny white
@@ -751,15 +803,19 @@ export function createCourse(THREE, options = {}) {
     }
   }
 
-  // --- Obstacles: red/green buoys ------------------------------------------
-  // Pure visual swap on the EXISTING obstacle slots: one buoy per plan item,
-  // at the same position and rotation, with the same width/height envelope
-  // the old rock/log scale math produced. Collision comes from the plan
-  // items and is completely untouched.
-  const buoyBodyGeometry = new THREE.SphereGeometry(0.85, 14, 12);
-  const buoyCapGeometry = new THREE.CylinderGeometry(0.34, 0.44, 0.34, 10);
-  const buoyRedMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.rock, roughness: 0.55, metalness: 0 });
-  const buoyGreenMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.log, roughness: 0.55, metalness: 0 });
+  // River runs along -Z: downstream distance maps to negative Z.
+  function distanceToZ(distance) {
+    return -distance;
+  }
+
+  // Iteration 5: the buoys must READ at camera distance and pop against
+  // both the blue water and the white banks. Bodies are bigger and lifted
+  // slightly so their shading reads from the tilted camera, and the paints
+  // are brightened to vivid signal red/green.
+  const buoyBodyGeometry = new THREE.SphereGeometry(1.05, 16, 12);
+  const buoyCapGeometry = new THREE.CylinderGeometry(0.42, 0.54, 0.4, 10);
+  const buoyRedMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.rock, roughness: 0.5, metalness: 0, emissive: 0x5a0f0c, emissiveIntensity: 0.55 });
+  const buoyGreenMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.log, roughness: 0.5, metalness: 0, emissive: 0x0c4a1e, emissiveIntensity: 0.55 });
   const whitePropMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.cap, roughness: 0.8, metalness: 0 });
   const whiteRockGeometry = new THREE.DodecahedronGeometry(0.5, 0);
   const gateMaterial = new THREE.MeshStandardMaterial({
@@ -774,11 +830,11 @@ export function createCourse(THREE, options = {}) {
   const obstacleMeshes = [];
   const gateMeshes = [];
 
-  // River runs along -Z: downstream distance maps to negative Z.
-  function distanceToZ(distance) {
-    return -distance;
-  }
-
+  // Every obstacle group is rendered — the adapter loops plan.obstacles in
+  // full (verified: one buoy mesh per plan item), so nothing in the visible
+  // window can be skipped. The only distance-based culling is Three's own
+  // per-mesh frustum culling, which the tilted camera widens, never
+  // narrows.
   for (const obstacleGroup of plan.obstacles) {
     for (const item of obstacleGroup.items) {
       const isRock = item.kind === 'rock';
@@ -787,12 +843,12 @@ export function createCourse(THREE, options = {}) {
       const cap = new THREE.Mesh(buoyCapGeometry, whitePropMaterial);
       cap.position.y = 0.78;
       buoy.add(body, cap);
-      buoy.position.set(item.x, 0.35, distanceToZ(item.distance));
+      buoy.position.set(item.x, 0.5, distanceToZ(item.distance));
       buoy.rotation.y = item.rotation;
       // Round bodies with a small deterministic size variation, clearly
-      // visible from the top-down camera. The sample buoys read as fat
-      // red/green dots with white caps, so the bodies are generous.
-      const size = 1.25 + ((item.distance * 13 + (isRock ? 3 : 7)) % 5) * 0.08;
+      // visible from the top-down camera. Iteration 5: bigger base scale
+      // so buoys read at camera distance and at late-run framing.
+      const size = 1.5 + ((item.distance * 13 + (isRock ? 3 : 7)) % 5) * 0.1;
       buoy.scale.setScalar(size);
       buoy.userData.obstacle = item;
       body.castShadow = true;
@@ -864,6 +920,7 @@ export function createCourse(THREE, options = {}) {
       snowMaterial.dispose();
       contourMaterial.dispose();
       for (const geometry of contourRingGeometries) geometry.dispose();
+      for (const geometry of contourStrokeGeometries) geometry.dispose();
       treeGeometry.dispose();
       treeMaterial.dispose();
       treeShadeMaterial.dispose();
