@@ -103,9 +103,10 @@ void main() {
   float depth = smoothstep(1.0, 0.35, edge);
   vec3 base = mix(uShallowColor, uDeepColor, depth);
 
-  // Flowing current streaks, stretched along the direction of travel.
+  // Flowing current streaks, stretched along the direction of travel. Kept
+  // faint so the surface reads as the sample's flat light blue.
   float flow = flowNoise(vec2(p.x * 1.6, p.y * 0.45), uTime);
-  base += uShallowColor * (flow - 0.45) * 0.26;
+  base += uShallowColor * (flow - 0.45) * 0.10;
 
   // Cartoon wave crests: pale bands on the brightest wave tops.
   float crestBand = smoothstep(0.14, 0.34, vCrest);
@@ -126,7 +127,7 @@ void main() {
   float twinkle = sin(uTime * 2.4 + sparkleSeed * 40.0) * 0.5 + 0.5;
   float dotShape = smoothstep(0.16, 0.0, length(sparkleFrac));
   float sparkle = step(0.9, sparkleSeed) * smoothstep(0.6, 0.95, twinkle) * dotShape;
-  base += vec3(sparkle) * 0.5;
+  base += vec3(sparkle) * 0.25;
 
   // Manual fog matched to the scene fog so distant water melts into the sky.
   float depthToCamera = length(cameraPosition - vWorldPos);
@@ -205,11 +206,11 @@ export function createWater(THREE, options = {}) {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uDeepColor: { value: new THREE.Color(options.deepColor ?? 0x2f8fe6) },
-      uShallowColor: { value: new THREE.Color(options.shallowColor ?? 0x74c7f4) },
-      uSkyColor: { value: new THREE.Color(options.skyColor ?? 0xeaf8ff) },
+      uDeepColor: { value: new THREE.Color(options.deepColor ?? 0x6fb9f2) },
+      uShallowColor: { value: new THREE.Color(options.shallowColor ?? 0xb9e3fa) },
+      uSkyColor: { value: new THREE.Color(options.skyColor ?? 0xf4fbff) },
       uHalfWidth: { value: halfWidth },
-      uFogColor: { value: new THREE.Color(options.fogColor ?? 0x9fd9ef) },
+      uFogColor: { value: new THREE.Color(options.fogColor ?? 0xe9f6fb) },
       uFogNear: { value: options.fogNear ?? 35 },
       uFogFar: { value: options.fogFar ?? 100 }
     },
