@@ -1,6 +1,6 @@
 {
   "generatedBy": "test/r4-evidence.run.js",
-  "head": "ca50dba",
+  "head": "4dcf16c",
   "branch": "overhaul/r4/qa",
   "captures": {
     "ran": true,
@@ -193,7 +193,7 @@
         "width": 1280,
         "height": 800,
         "exit": 0,
-        "bytes": 489917,
+        "bytes": 489110,
         "ok": true
       },
       {
@@ -203,7 +203,7 @@
         "width": 680,
         "height": 380,
         "exit": 0,
-        "bytes": 131442,
+        "bytes": 130580,
         "ok": true
       },
       {
@@ -697,12 +697,12 @@
             "coast": {
               "speed": 4.8,
               "boost": "false",
-              "status": "Level 1 — 47 m · 4.8 m/s"
+              "status": "Level 1 \u2014 47 m \u00b7 4.8 m/s"
             },
             "up": {
               "speed": 9.6,
               "boost": "true",
-              "status": "Level 1 — 67 m · 9.6 m/s"
+              "status": "Level 1 \u2014 67 m \u00b7 9.6 m/s"
             }
           }
         },
@@ -881,7 +881,7 @@
           ]
         },
         {
-          "name": "coarse-step bots (20 fps / 10 fps) reported — not a gate",
+          "name": "coarse-step bots (20 fps / 10 fps) reported \u2014 not a gate",
           "ok": true,
           "informational": true,
           "detail": [
@@ -1046,5 +1046,6 @@
     "allGreen": true,
     "capturesOk": true,
     "gateOk": true
-  }
+  },
+  "recapture": "gameover-1280x800.png and gameover-680x380.png re-captured from index.html with the \"Save Score\" label (game-over submit now returns to the start splash); all other captures unchanged from the 2e38bb6 run."
 }
