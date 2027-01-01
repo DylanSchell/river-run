@@ -1,0 +1,550 @@
+{
+  "generatedBy": "test/r3-evidence.run.js",
+  "baseCommit": "9102dbe",
+  "baselineMode": true,
+  "fairness": {
+    "seeds": 25,
+    "lengthMeters": 2500,
+    "totalViolations": 0,
+    "failingSeeds": 0,
+    "invariantsOk": true,
+    "invariantErrors": [],
+    "ok": true
+  },
+  "captures": {
+    "ran": true,
+    "port": 8124,
+    "serverUp": true,
+    "captures": [
+      {
+        "page": "start.html",
+        "shot": "start-1280.png",
+        "exit": 0
+      },
+      {
+        "page": "running.html",
+        "shot": "running-1280.png",
+        "exit": 0
+      },
+      {
+        "page": "late.html",
+        "shot": "late-1280.png",
+        "exit": 0
+      },
+      {
+        "page": "gate.html",
+        "shot": "gate-1280.png",
+        "exit": 0
+      },
+      {
+        "page": "wake.html",
+        "shot": "wake-1280.png",
+        "exit": 0
+      },
+      {
+        "page": "rocks.html",
+        "shot": "rocks-1280.png",
+        "exit": 0
+      },
+      {
+        "page": "contour.html",
+        "shot": "contour-1280.png",
+        "exit": 0
+      },
+      {
+        "page": "bend.html",
+        "shot": "bend-1280.png",
+        "exit": 0
+      }
+    ]
+  },
+  "issues": [
+    {
+      "issue": 1,
+      "title": "speed ramp: base speed raised and speed grows with distance",
+      "checks": [
+        {
+          "name": "baseline scroll rate measured",
+          "ok": true,
+          "informational": true,
+          "detail": {
+            "metersPerSecond": 5.2
+          }
+        },
+        {
+          "name": "run completed or ended in collision",
+          "ok": true,
+          "informational": true,
+          "detail": {
+            "steps": 2039,
+            "crashed": true,
+            "samples": 2039
+          }
+        },
+        {
+          "name": "base speed raised above the flat 8 m/s of main",
+          "ok": false,
+          "detail": {
+            "baseMetersPerSecond": 5.2
+          }
+        },
+        {
+          "name": "speed ramps upward over distance",
+          "ok": false,
+          "detail": {
+            "firstRate": 5.2,
+            "lastRate": 5.199999999999818,
+            "lastDistance": 1060.799999999974
+          }
+        },
+        {
+          "name": "late-window mean speed exceeds early-window mean",
+          "ok": false,
+          "detail": {
+            "earlyMean": 5.200000000000025,
+            "lateMean": 5.199999999999818
+          }
+        },
+        {
+          "name": "ramp stays within a playable band (<= 20 m/s)",
+          "ok": true,
+          "detail": {
+            "lastRate": 5.199999999999818
+          }
+        }
+      ],
+      "pass": false,
+      "status": "FAIL",
+      "error": null
+    },
+    {
+      "issue": 2,
+      "title": "buoy pairs: every gate flanked by BOTH red and green buoys",
+      "checks": [
+        {
+          "name": "all gates inspected",
+          "ok": true,
+          "detail": {
+            "gates": 5
+          }
+        },
+        {
+          "name": "buoy meshes exist at the gates",
+          "ok": true,
+          "detail": {
+            "gatesWithBuoys": 1,
+            "reports": [
+              {
+                "distance": 500,
+                "buoysNearGate": 0,
+                "colours": []
+              },
+              {
+                "distance": 1000,
+                "buoysNearGate": 0,
+                "colours": []
+              },
+              {
+                "distance": 1500,
+                "buoysNearGate": 0,
+                "colours": []
+              },
+              {
+                "distance": 2000,
+                "buoysNearGate": 2,
+                "colours": [
+                  "green",
+                  "red"
+                ]
+              },
+              {
+                "distance": 2500,
+                "buoysNearGate": 0,
+                "colours": []
+              }
+            ]
+          }
+        },
+        {
+          "name": "every gate with buoys shows BOTH a red and a green buoy",
+          "ok": true,
+          "detail": {
+            "gatesWithBuoys": 1,
+            "gatesWithPair": 1,
+            "reports": [
+              {
+                "distance": 500,
+                "buoysNearGate": 0,
+                "colours": []
+              },
+              {
+                "distance": 1000,
+                "buoysNearGate": 0,
+                "colours": []
+              },
+              {
+                "distance": 1500,
+                "buoysNearGate": 0,
+                "colours": []
+              },
+              {
+                "distance": 2000,
+                "buoysNearGate": 2,
+                "colours": [
+                  "green",
+                  "red"
+                ]
+              },
+              {
+                "distance": 2500,
+                "buoysNearGate": 0,
+                "colours": []
+              }
+            ]
+          }
+        },
+        {
+          "name": "pairing holds across 5 seeds",
+          "ok": false,
+          "detail": {
+            "seedsChecked": 5,
+            "failures": [
+              {
+                "seed": 2,
+                "distance": 2000,
+                "colours": [
+                  "red"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "rendered gate frames: test/evidence/r3/captures/gate-*.png (frame gate)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": false,
+      "status": "FAIL",
+      "error": null
+    },
+    {
+      "issue": 3,
+      "title": "swirls/contours trace terrain elevation, not random concentric tori",
+      "checks": [
+        {
+          "name": "no bare random-nest torus ring ladder remains",
+          "ok": false,
+          "detail": "found the `nest += 0.45` random ring ladder"
+        },
+        {
+          "name": "contour construction pairs with an elevation/height signal",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "rendered contour frames: test/evidence/r3/captures/contour-*.png (frame gate)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": false,
+      "status": "FAIL",
+      "error": null
+    },
+    {
+      "issue": 4,
+      "title": "no tree/prop lands on water, including through the bends",
+      "checks": [
+        {
+          "name": "water ribbon waterline sampled",
+          "ok": true,
+          "detail": {
+            "bins": 140
+          }
+        },
+        {
+          "name": "prop meshes inspected",
+          "ok": true,
+          "detail": {
+            "propMeshes": 218
+          }
+        },
+        {
+          "name": "no tree mesh lands on the painted channel",
+          "ok": true,
+          "detail": {
+            "treeMeshes": 218,
+            "rockDecorationsExcluded": 37,
+            "onWater": 0,
+            "worstClearance": null,
+            "worst": null
+          }
+        },
+        {
+          "name": "bend extremes sampled for evidence",
+          "ok": true,
+          "detail": {
+            "bendSamples": 69
+          }
+        },
+        {
+          "name": "rendered bend frames: test/evidence/r3/captures/bend-*.png (frame gate)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": true,
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "issue": 5,
+      "title": "wake is a position-history ribbon that bends with steering",
+      "checks": [
+        {
+          "name": "wake geometry located",
+          "ok": true,
+          "informational": true,
+          "detail": {
+            "heightSegments": 1,
+            "widthSegments": 1
+          }
+        },
+        {
+          "name": "wake geometry is length-segmented (ribbon-capable)",
+          "ok": false,
+          "detail": {
+            "heightSegments": 1
+          }
+        },
+        {
+          "name": "wake vertices follow steering history (bend signal)",
+          "ok": false,
+          "detail": {
+            "hadPositionsBefore": false,
+            "positionsAfter": false
+          }
+        },
+        {
+          "name": "rendered wake frames: test/evidence/r3/captures/wake-*.png (frame gate)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": false,
+      "status": "FAIL",
+      "error": null
+    },
+    {
+      "issue": 6,
+      "title": "explicit start screen: run does not auto-start",
+      "checks": [
+        {
+          "name": "run is not auto-started at composition load",
+          "ok": false,
+          "detail": {
+            "stateAtLoad": "running",
+            "distanceAtLoad": 0.52
+          }
+        },
+        {
+          "name": "distance does not advance before start",
+          "ok": false,
+          "detail": {
+            "distance": 1.04
+          }
+        },
+        {
+          "name": "index.html ships a start screen element",
+          "ok": false,
+          "detail": null
+        },
+        {
+          "name": "index.html ships a start button/control",
+          "ok": false,
+          "detail": null
+        },
+        {
+          "name": "an explicit start path begins the run",
+          "ok": true,
+          "detail": {
+            "stateAfterStart": "running"
+          }
+        },
+        {
+          "name": "run advances after start",
+          "ok": true,
+          "detail": {
+            "distance": 1.56
+          }
+        },
+        {
+          "name": "rendered start frame: test/evidence/r3/captures/start-*.png (frame gate)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": false,
+      "status": "FAIL",
+      "error": null
+    },
+    {
+      "issue": 7,
+      "title": "mute button keeps its SVG icon; label is tooltip/aria only",
+      "checks": [
+        {
+          "name": "index.html mute button carries an inline SVG icon",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "mute toggle does not wipe the icon (children preserved)",
+          "ok": false,
+          "detail": {
+            "iconBefore": 1,
+            "iconAfter": 0
+          }
+        },
+        {
+          "name": "mute label never overflows as button text",
+          "ok": false,
+          "detail": {
+            "textContent": "Sound: off"
+          }
+        },
+        {
+          "name": "aria-label / title carry the sound label",
+          "ok": false,
+          "detail": {
+            "ariaLabel": "",
+            "title": ""
+          }
+        },
+        {
+          "name": "aria-pressed reflects the mute state after toggle",
+          "ok": true,
+          "detail": {
+            "ariaPressed": "true"
+          }
+        },
+        {
+          "name": "mute toggle still reaches the audio module",
+          "ok": true,
+          "detail": {
+            "muted": true
+          }
+        }
+      ],
+      "pass": false,
+      "status": "FAIL",
+      "error": null
+    },
+    {
+      "issue": 8,
+      "title": "rocks restored as clearly visible collidable river obstacles",
+      "checks": [
+        {
+          "name": "plan carries rock-kind obstacles",
+          "ok": true,
+          "detail": {
+            "rock": 43,
+            "log": 41,
+            "items": 84
+          }
+        },
+        {
+          "name": "rock-kind slots render as faceted rock meshes",
+          "ok": false,
+          "detail": {
+            "rockMeshes": 0,
+            "rockKindItems": 43
+          }
+        },
+        {
+          "name": "rock meshes sit in the river channel",
+          "ok": false,
+          "detail": {
+            "rockInRiver": 0
+          }
+        },
+        {
+          "name": "collision still reachable past the fair start",
+          "ok": true,
+          "detail": {
+            "crashed": true,
+            "crashDistance": 270.92000000000166,
+            "fairEnd": 250
+          }
+        },
+        {
+          "name": "collision audio event fires",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "rendered rock frames: test/evidence/r3/captures/rocks-*.png (frame gate)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": false,
+      "status": "FAIL",
+      "error": null
+    },
+    {
+      "issue": 9,
+      "title": "gates render above the bank; buoys stay in the channel",
+      "checks": [
+        {
+          "name": "gate meshes exist",
+          "ok": true,
+          "detail": {
+            "gateMeshes": 15,
+            "gates": 5
+          }
+        },
+        {
+          "name": "gate meshes declare draw priority above the bank",
+          "ok": false,
+          "detail": {
+            "gatesRaised": 0,
+            "gateMeshCount": 15
+          }
+        },
+        {
+          "name": "no gate post or buoy lands outside the painted channel",
+          "ok": true,
+          "detail": {
+            "outside": 0,
+            "offenders": []
+          }
+        },
+        {
+          "name": "rendered gate frames: test/evidence/r3/captures/gate-*.png (frame gate)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": false,
+      "status": "FAIL",
+      "error": null
+    }
+  ],
+  "summary": {
+    "issues": 9,
+    "passed": 1,
+    "failed": 8,
+    "fairnessOk": true,
+    "allGreen": false,
+    "gateOk": true
+  }
+}
