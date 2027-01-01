@@ -44,6 +44,33 @@ HELPERS = """
     }
     cb(window.riverRun);
   }
+  // In-run pages must actuate the explicit start gate (issue 6) BEFORE the
+  // run is drivable: r3DriveTo breaks out immediately while the state is
+  // 'boot', freezing a menu frame instead of the run. r3Start presses the
+  // seam; start.html is the only page allowed to freeze pre-start.
+  function r3Start(rr) {
+    if (typeof rr.start === 'function') rr.start();
+    if (rr.game.getState() !== 'running') {
+      var b = document.getElementById('start-button');
+      if (b && typeof b.click === 'function') b.click();
+    }
+  }
+  // Wait for the seam AND a live run, then call cb.
+  function r3WaitRunning(cb) {
+    if (!(window.riverRun && window.riverRun.step && window.riverRun.game.getState())) {
+      setTimeout(function () { r3WaitRunning(cb); }, 25);
+      return;
+    }
+    var rr = window.riverRun;
+    if (rr.game.getState() === 'boot') {
+      r3Start(rr);
+      if (rr.game.getState() !== 'running') {
+        setTimeout(function () { r3WaitRunning(cb); }, 25);
+        return;
+      }
+    }
+    cb(rr);
+  }
   // Drive downstream to `target` metres following the guaranteed gap, with a
   // hard step budget. Returns the reached distance.
   function r3DriveTo(rr, target) {
@@ -121,7 +148,7 @@ START_INJECT = """<script>
 RUNNING_INJECT = """<script>
 """ + HELPERS + """
   (function () {
-    r3WaitSeam(function (rr) {
+    r3WaitRunning(function (rr) {
       r3DriveTo(rr, 320);
       if (window.RiverHUD) {
         window.RiverHUD.setScore(Math.max(24, Math.floor(rr.getDistanceMeters() / 10)));
@@ -137,7 +164,7 @@ RUNNING_INJECT = """<script>
 LATE_INJECT = """<script>
 """ + HELPERS + """
   (function () {
-    r3WaitSeam(function (rr) {
+    r3WaitRunning(function (rr) {
       r3DriveTo(rr, 1180);
       if (window.RiverHUD) {
         window.RiverHUD.setScore(Math.max(24, Math.floor(rr.getDistanceMeters() / 10)));
@@ -153,7 +180,7 @@ LATE_INJECT = """<script>
 GATE_INJECT = """<script>
 """ + HELPERS + """
   (function () {
-    r3WaitSeam(function (rr) {
+    r3WaitRunning(function (rr) {
       // The ship's cross-section is travel + 6; to put the 500 m gate in the
       // visible window ahead of the boat, stop at ~470 m so the gate sits
       // ~30 m downstream in frame.
@@ -172,7 +199,7 @@ GATE_INJECT = """<script>
 WAKE_INJECT = """<script>
 """ + HELPERS + """
   (function () {
-    r3WaitSeam(function (rr) {
+    r3WaitRunning(function (rr) {
       // Straight approach, then a hard sustained turn: the wake history
       // ribbon must bend with the steer (issue 5).
       r3DriveTo(rr, 300);
@@ -195,7 +222,7 @@ WAKE_INJECT = """<script>
 ROCKS_INJECT = """<script>
 """ + HELPERS + """
   (function () {
-    r3WaitSeam(function (rr) {
+    r3WaitRunning(function (rr) {
       // Find the first obstacle group whose items include a rock-kind item,
       // then stop ~14 m short of it so the group fills the frame ahead.
       var plan = rr.course.getPlan();
@@ -223,7 +250,7 @@ ROCKS_INJECT = """<script>
 CONTOUR_INJECT = """<script>
 """ + HELPERS + """
   (function () {
-    r3WaitSeam(function (rr) {
+    r3WaitRunning(function (rr) {
       // Early pose: banks + contour bands fill both sides of frame.
       r3DriveTo(rr, 140);
       if (window.RiverHUD) {
@@ -240,7 +267,7 @@ CONTOUR_INJECT = """<script>
 BEND_INJECT = """<script>
 """ + HELPERS + """
   (function () {
-    r3WaitSeam(function (rr) {
+    r3WaitRunning(function (rr) {
       // Scan the plan centreline for the strongest bend past 600 m and stop
       // so the bend apex sits mid-frame.
       var plan = rr.course.getPlan();
