@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>River Run — Stage 0b Scaffold</title>
+    <title>River Run</title>
     <style>
       :root {
         color-scheme: dark;
@@ -22,36 +22,157 @@
         height: 100vh;
       }
 
-      #hud {
+      .panel {
         position: fixed;
-        top: 1rem;
-        left: 1rem;
-        padding: 0.75rem 1rem;
         border: 1px solid rgb(255 255 255 / 0.45);
-        border-radius: 0.5rem;
-        background: rgb(9 35 50 / 0.72);
+        border-radius: 0.75rem;
+        background: rgb(9 35 50 / 0.78);
         color: white;
+        box-shadow: 0 0.75rem 2rem rgb(0 0 0 / 0.2);
         text-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
       }
 
+      #hud {
+        top: 1rem;
+        left: 1rem;
+        min-width: 15rem;
+        padding: 0.85rem 1rem;
+      }
+
       #hud h1 {
-        margin: 0 0 0.25rem;
-        font-size: 1rem;
+        margin: 0 0 0.3rem;
+        font-size: 1.1rem;
+        letter-spacing: 0.04em;
       }
 
       #hud p {
         margin: 0;
+        font-size: 0.82rem;
+        opacity: 0.92;
+      }
+
+      #score-panel {
+        top: 1rem;
+        right: 1rem;
+        width: 13rem;
+        padding: 0.85rem 1rem;
+      }
+
+      #score-panel h2,
+      #game-over-panel h2 {
+        margin: 0 0 0.5rem;
+        font-size: 0.9rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      #score-list {
+        display: grid;
+        gap: 0.25rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #score-list li {
+        display: grid;
+        grid-template-columns: 1.5rem 1fr auto;
+        gap: 0.4rem;
+        align-items: baseline;
         font-size: 0.8rem;
+      }
+
+      .score-rank { opacity: 0.7; }
+      .score-name { letter-spacing: 0.08em; }
+      .score-value { font-weight: 700; }
+
+      #game-over-panel {
+        left: 50%;
+        top: 50%;
+        width: min(22rem, calc(100vw - 2rem));
+        padding: 1.25rem;
+        transform: translate(-50%, -50%);
+        text-align: center;
+      }
+
+      #game-over-panel[hidden] { display: none; }
+      #final-score { margin: 0 0 0.8rem; font-size: 1.1rem; }
+
+      #initials-form {
+        display: grid;
+        gap: 0.6rem;
+      }
+
+      #initials-input {
+        width: 100%;
+        padding: 0.65rem;
+        border: 2px solid #f2c230;
+        border-radius: 0.4rem;
+        background: #102c3c;
+        color: white;
+        font: inherit;
+        letter-spacing: 0.35em;
+        text-align: center;
+        text-transform: uppercase;
+      }
+
+      button {
+        padding: 0.65rem 0.8rem;
+        border: 0;
+        border-radius: 0.4rem;
+        background: #f2c230;
+        color: #17232b;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      button:hover { background: #ffd84d; }
+      button:focus-visible, #initials-input:focus-visible { outline: 3px solid #7ee5ff; }
+
+      #mute-button {
+        position: fixed;
+        right: 1rem;
+        bottom: 1rem;
+      }
+
+      #controls {
+        position: fixed;
+        left: 1rem;
+        bottom: 1rem;
+        padding: 0.55rem 0.75rem;
+        font-size: 0.72rem;
         opacity: 0.9;
       }
     </style>
   </head>
   <body>
-    <canvas id="scene" aria-label="River Run placeholder scene"></canvas>
-    <aside id="hud" aria-live="polite">
+    <canvas id="scene" aria-label="River Run top-down 3D river scene"></canvas>
+
+    <aside id="hud" class="panel" aria-live="polite">
       <h1>River Run</h1>
-      <p id="status">Stage 0b scaffold loading…</p>
+      <p id="status">Loading river…</p>
     </aside>
+
+    <aside id="score-panel" class="panel" aria-label="High score table">
+      <h2>High Scores</h2>
+      <ol id="score-list"></ol>
+    </aside>
+
+    <section id="game-over-panel" class="panel" aria-labelledby="game-over-title" hidden>
+      <h2 id="game-over-title">Game Over</h2>
+      <p id="final-score">Score: 0</p>
+      <form id="initials-form">
+        <label for="initials-input">Enter initials</label>
+        <input id="initials-input" name="initials" maxlength="3" autocomplete="off" inputmode="text" placeholder="ABC" />
+        <button id="play-again" type="submit">Save &amp; Play Again</button>
+      </form>
+    </section>
+
+    <p id="controls" class="panel">Arrows / WASD steer · M mutes · Enter restarts</p>
+    <button id="mute-button" type="button" aria-pressed="false">Sound: on</button>
+
     <script type="module" src="./src/app.js"></script>
   </body>
 </html>
