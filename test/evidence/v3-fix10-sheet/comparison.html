@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>River Run visual fix — iteration 10 vs sample-rapids.png</title>
+<style>
+  body { margin: 0; padding: 2rem; background: #eef3f7; color: #22313a;
+         font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 1.5rem; letter-spacing: 0.03em; margin-bottom: 0.2rem; }
+  h2 { font-size: 1rem; text-transform: uppercase; letter-spacing: 0.1em; color: #5c6d77; margin-top: 1.6rem; }
+  .meta { color: #5c6d77; font-size: 0.85rem; max-width: 1100px; }
+  .row { display: grid; grid-template-columns: 680px 680px; gap: 1.4rem; align-items: start; margin-top: 0.8rem; }
+  .cell img { width: 680px; height: auto; border-radius: 0.6rem; box-shadow: 0 0.25rem 1.2rem rgb(0 0 0 / 0.16); display: block; }
+  .cap { font-size: 0.82rem; color: #44555f; margin-top: 0.35rem; }
+  .tag { display: inline-block; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em;
+         padding: 0.12rem 0.5rem; border-radius: 999px; margin-right: 0.4rem; }
+  .target { background: #22313a; color: #fff; }
+  .ours { background: #1c7c46; color: #fff; }
+  table { border-collapse: collapse; margin-top: 1rem; background: #fff; border-radius: 0.6rem;
+          overflow: hidden; box-shadow: 0 0.2rem 1rem rgb(0 0 0 / 0.08); }
+  th, td { text-align: left; padding: 0.5rem 0.85rem; font-size: 0.86rem; border-bottom: 1px solid #e3e9ee; }
+  th { background: #22313a; color: #fff; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; }
+  tr:last-child td { border-bottom: 0; }
+  .ok { color: #1c7c46; font-weight: 700; }
+</style>
+</head>
+<body>
+<h1>River Run visual fix — iteration 10 vs sample</h1>
+<p class="meta">
+  Branch <code>overhaul/visual-fix</code> @ <code>40d1ce4</code>, headless Chrome (SwiftShader) via the
+  deterministic QA harness. Target: <code>sample-rapids.png</code>. Changes vs shipped main are visual only
+  (slim tapered painted ribbon + camera convergence); course plan, collision, fairness constants, scoring, and
+  direction are untouched. All five checks green incl. 25-seed course-fairness with 0 violations.
+</p>
+
+<h2><span class="tag target">TARGET</span>sample-rapids.png &nbsp;·&nbsp; <span class="tag ours">OURS</span>iteration 10 mid-run (1280×800)</h2>
+<div class="row">
+  <div class="cell"><img src="sample-rapids.png" alt="sample-rapids.png" /><div class="cap">sample-rapids.png — the target look (680×380 reference)</div></div>
+  <div class="cell"><img src="midrun-1280.png" alt="iteration 10 midrun 1280x800" /><div class="cap">iteration 10 · midrun-1280.png — slim blue ribbon tapering to a vanishing point, boat ~quarter channel width, red buoys flanking, twin wake</div></div>
+</div>
+
+<h2>Late run — red + green buoys, checkpoint gate (pre-existing)</h2>
+<div class="row">
+  <div class="cell"><img src="sample-rapids.png" alt="sample" /><div class="cap">sample-rapids.png — target</div></div>
+  <div class="cell"><img src="late-1280.png" alt="iteration 10 late 1280x800" /><div class="cap">iteration 10 · late-1280.png — buoy groups in frame; the gold bracket is the course's checkpoint gate (gateSpacing 500 m), identical code in shipped main</div></div>
+</div>
+
+<h2>Narrow aspect (680×380) — ribbon stays readable &amp; steerable</h2>
+<div class="row">
+  <div class="cell"><img src="midrun-680.png" alt="iteration 10 midrun 680x380" /><div class="cap">iteration 10 · midrun-680.png — same slim tapered proportions at the narrow aspect</div></div>
+  <div class="cell"><img src="start-1280.png" alt="iteration 10 start 1280x800" /><div class="cap">iteration 10 · start-1280.png — initial load</div></div>
+</div>
+
+<h2>Gate items</h2>
+<table>
+  <tr><th>Item</th><th>Verdict</th></tr>
+  <tr><td>Direction (terrain/buoys enter top, wake trails bottom, bow up-screen)</td><td class="ok">MATCH</td></tr>
+  <tr><td>Slim ribbon, ~quarter-channel boat, taper to vanishing point</td><td class="ok">MATCH</td></tr>
+  <tr><td>Buoys visible mid-run AND late (red + green, ring highlights)</td><td class="ok">MATCH</td></tr>
+  <tr><td>White sphere trees (no trunks), bright white banks</td><td class="ok">MATCH</td></tr>
+  <tr><td>Deeper sample-blue water, foam waterline both banks</td><td class="ok">MATCH</td></tr>
+  <tr><td>Contour rings, dense near-water props, contour strokes</td><td class="ok">MATCH</td></tr>
+  <tr><td>Boat face/cabin, twin diverging wake, HUD pills</td><td class="ok">MATCH</td></tr>
+  <tr><td>Lighting / shadows</td><td class="ok">MATCH</td></tr>
+</table>
+</body>
+</html>
