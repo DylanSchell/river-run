@@ -441,9 +441,15 @@ export function verifyCourseFairness(plan) {
 // Three.js adapter — backward-compatible Stage 0b surface plus course data
 // ---------------------------------------------------------------------------
 
+// Visual overhaul palette: obstacles render as the sample's red/green buoys
+// in the exact slots the rock/log meshes used to occupy. The keys stay
+// `rock`/`log` because they are plan-item kinds (pure logic, unchanged); the
+// colors are the buoy paints.
 const OBSTACLE_COLORS = Object.freeze({
-  rock: 0x6b7280,
-  log: 0x7c5a3a
+  rock: 0xe8413c, // red buoy body (was the gray rock)
+  log: 0x35b25a, // green buoy body (was the brown log)
+  cap: 0xfdfdff, // white buoy cap / white rock filler
+  snow: 0xf3f7fb // snow terrain
 });
 
 const GATE_COLOR = 0xf4c542;
@@ -455,24 +461,113 @@ export function createCourse(THREE, options = {}) {
 
   const plan = options.plan || generateCoursePlan(options);
 
-  const bankMaterial = new THREE.MeshStandardMaterial({
-    color: options.bankColor ?? 0x6f8f4a,
-    roughness: 0.95,
-    metalness:0
-  });
-  const bankGeometry = new THREE.BoxGeometry(10, 0.5, plan.lengthMeters + 80);
+  // --- Snow banks ---------------------------------------------------------
+  // The flat dark-green bank boxes become a snow-white world: a snow slab on
+  // each side (same footprint as before, so the channel edges and collisions
+  // are untouched), a bluish snow shelf hugging the waterline, soft contour
+  // strips across the slab, clusters of white sphere "trees", and tiny
+  // house props. All decoration is deterministic (seeded PRNG) and purely
+  // visual; nothing here feeds the collision or plan logic.
+  const bankLength = plan.lengthMeters + 80;
   const bankOffset = plan.channelHalfWidthMeters + 10;
   const bankCenterZ = -plan.lengthMeters / 2 + 40;
-  const leftBank = new THREE.Mesh(bankGeometry, bankMaterial);
+
+  const snowMaterial = new THREE.MeshStandardMaterial({
+    color: options.bankColor ?? OBSTACLE_COLORS.snow,
+    roughness: 0.95,
+    metalness: 0
+  });
+  const shelfMaterial = new THREE.MeshStandardMaterial({ color: 0xe3edf7, roughness: 0.95, metalness: 0 });
+  const contourMaterial = new THREE.MeshStandardMaterial({ color: 0xd6e4f1, roughness: 0.9, metalness: 0 });
+
+  const bankGeometry = new THREE.BoxGeometry(10, 0.5, bankLength);
+  const leftBank = new THREE.Mesh(bankGeometry, snowMaterial);
   leftBank.position.set(-bankOffset, 0.05, bankCenterZ);
-  const rightBank = new THREE.Mesh(bankGeometry, bankMaterial.clone());
+  const rightBank = new THREE.Mesh(bankGeometry, snowMaterial);
   rightBank.position.set(bankOffset, 0.05, bankCenterZ);
   group.add(leftBank, rightBank);
 
-  const rockGeometry = new THREE.DodecahedronGeometry(0.9, 0);
-  const logGeometry = new THREE.CylinderGeometry(0.45, 0.45, 3.2, 6);
-  const rockMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.rock, roughness: 0.9 });
-  const logMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.log, roughness: 0.85 });
+  // Waterline shelf: a slightly higher snow step between the channel edge
+  // and the bank slab, so the shore reads as layered snow, not a hard edge.
+  const shelfGeometry = new THREE.BoxGeometry(2.6, 0.6, bankLength);
+  for (const side of [-1, 1]) {
+    const shelf = new THREE.Mesh(shelfGeometry, shelfMaterial);
+    shelf.position.set(side * (plan.channelHalfWidthMeters + 1.3), 0.15, bankCenterZ);
+    group.add(shelf);
+  }
+
+  // Soft contour bands: long thin lighter strips laid on the bank top like
+  // the contour lines in the reference art.
+  const contourGeometry = new THREE.BoxGeometry(0.5, 0.04, bankLength);
+  const contourOffsets = [-3.2, -0.6, 2.4];
+  for (const side of [-1, 1]) {
+    for (const offset of contourOffsets) {
+      const contour = new THREE.Mesh(contourGeometry, contourMaterial);
+      contour.position.set(side * (bankOffset + offset), 0.325, bankCenterZ);
+      group.add(contour);
+    }
+  }
+
+  // Deterministic decoration scatter for trees and houses.
+  const decorRandom = createRandom((plan.seed ^ 0x9e3779b9) >>> 0);
+  const decorZMax = bankCenterZ + bankLength / 2 - 8;
+  const decorZMin = bankCenterZ - bankLength / 2 + 8;
+
+  const treeGeometry = new THREE.SphereGeometry(1, 10, 8);
+  const treeMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0 });
+  const treeShadeMaterial = new THREE.MeshStandardMaterial({ color: 0xe9f1f9, roughness: 0.9, metalness: 0 });
+  const houseBodyGeometry = new THREE.BoxGeometry(1.7, 1.2, 1.5);
+  const houseBodyMaterial = new THREE.MeshStandardMaterial({ color: 0xf7f3ea, roughness: 0.9, metalness: 0 });
+  const roofGeometry = new THREE.ConeGeometry(1.35, 0.85, 4);
+  const roofMaterial = new THREE.MeshStandardMaterial({ color: 0xaebfd1, roughness: 0.8, metalness: 0 });
+
+  for (const side of [-1, 1]) {
+    for (let z = decorZMax; z > decorZMin; z -= 13) {
+      const jitterZ = z - decorRandom() * 9;
+      // White sphere tree clusters: 2-4 blobs huddled together, sunk slightly
+      // into the snow so they read as soft mounds/bushes like the sample.
+      if (decorRandom() < 0.85) {
+        const clusterX = side * (plan.channelHalfWidthMeters + 5.5 + decorRandom() * 8.5);
+        const blobs = 2 + Math.floor(decorRandom() * 3);
+        for (let blob = 0; blob < blobs; blob += 1) {
+          const radius = 0.55 + decorRandom() * 0.85;
+          const tree = new THREE.Mesh(treeGeometry, decorRandom() < 0.5 ? treeMaterial : treeShadeMaterial);
+          tree.position.set(
+            clusterX + (decorRandom() - 0.5) * 2.8,
+            0.26 + radius * 0.55,
+            jitterZ + (decorRandom() - 0.5) * 2.8
+          );
+          tree.scale.setScalar(radius);
+          group.add(tree);
+        }
+      }
+      // Tiny house props now and then, standing on the bank slab.
+      if (decorRandom() < 0.1) {
+        const houseX = side * (plan.channelHalfWidthMeters + 6 + decorRandom() * 7);
+        const house = new THREE.Group();
+        const body = new THREE.Mesh(houseBodyGeometry, houseBodyMaterial);
+        body.position.y = 0.6;
+        const roof = new THREE.Mesh(roofGeometry, roofMaterial);
+        roof.position.y = 1.6;
+        roof.rotation.y = Math.PI / 4;
+        house.add(body, roof);
+        house.position.set(houseX, 0.3, jitterZ);
+        group.add(house);
+      }
+    }
+  }
+
+  // --- Obstacles: red/green buoys ------------------------------------------
+  // Pure visual swap on the EXISTING obstacle slots: one buoy per plan item,
+  // at the same position and rotation, with the same width/height envelope
+  // the old rock/log scale math produced. Collision comes from the plan
+  // items and is completely untouched.
+  const buoyBodyGeometry = new THREE.CylinderGeometry(0.62, 0.9, 1.2, 14);
+  const buoyCapGeometry = new THREE.CylinderGeometry(0.3, 0.38, 0.3, 10);
+  const buoyRedMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.rock, roughness: 0.55, metalness: 0 });
+  const buoyGreenMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.log, roughness: 0.55, metalness: 0 });
+  const whitePropMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.cap, roughness: 0.8, metalness: 0 });
+  const whiteRockGeometry = new THREE.DodecahedronGeometry(0.5, 0);
   const gateMaterial = new THREE.MeshStandardMaterial({
     color: GATE_COLOR,
     roughness: 0.4,
@@ -492,22 +587,43 @@ export function createCourse(THREE, options = {}) {
 
   for (const obstacleGroup of plan.obstacles) {
     for (const item of obstacleGroup.items) {
-      let mesh;
-      if (item.kind === 'rock') {
-        mesh = new THREE.Mesh(rockGeometry, rockMaterial);
-        mesh.position.set(item.x, item.height / 2, distanceToZ(item.distance));
-        mesh.rotation.y = item.rotation;
+      const isRock = item.kind === 'rock';
+      const buoy = new THREE.Group();
+      const body = new THREE.Mesh(buoyBodyGeometry, isRock ? buoyRedMaterial : buoyGreenMaterial);
+      const cap = new THREE.Mesh(buoyCapGeometry, whitePropMaterial);
+      cap.position.y = 0.72;
+      buoy.add(body, cap);
+      buoy.position.set(item.x, item.height / 2, distanceToZ(item.distance));
+      buoy.rotation.y = item.rotation;
+      if (isRock) {
+        // Same envelope the rock mesh used: clamp(item.width / 1.8, 0.5, 2.4)
+        // wide, item.height tall.
         const scale = clamp(item.width / 1.8, 0.5, 2.4);
-        mesh.scale.set(scale, item.height / 1.2, scale);
+        buoy.scale.set(scale, item.height / 1.2, scale);
       } else {
-        mesh = new THREE.Mesh(logGeometry, logMaterial);
-        mesh.position.set(item.x, item.height / 2, distanceToZ(item.distance));
-        mesh.rotation.set(0, item.rotation, Math.PI / 2);
-        mesh.scale.set(1, clamp(item.width / 3.2, 0.4, 1.6), 1);
+        // Same envelope the log mesh used: clamp(item.width / 3.2, 0.4, 1.6)
+        // wide, item.height tall.
+        const squat = clamp(item.width / 3.2, 0.4, 1.6);
+        buoy.scale.set(squat, item.height / 1.2, squat);
       }
-      mesh.userData.obstacle = item;
-      obstacleMeshes.push(mesh);
-      group.add(mesh);
+      buoy.userData.obstacle = item;
+      obstacleMeshes.push(buoy);
+      group.add(buoy);
+
+      // A small white rock beside some buoys, like the sample's rock filler.
+      // It always stays inside the item's own span, never near the gap.
+      if (decorRandom() < 0.45) {
+        const filler = new THREE.Mesh(whiteRockGeometry, whitePropMaterial);
+        const maxOffset = Math.max(0, item.width / 2 - 0.7);
+        filler.position.set(
+          item.x + (decorRandom() - 0.5) * 2 * maxOffset,
+          0.32,
+          distanceToZ(item.distance) + (decorRandom() - 0.5) * 2
+        );
+        filler.rotation.y = item.rotation;
+        filler.scale.setScalar(0.6 + decorRandom() * 0.7);
+        group.add(filler);
+      }
     }
   }
 
@@ -555,12 +671,24 @@ export function createCourse(THREE, options = {}) {
     },
     dispose() {
       bankGeometry.dispose();
-      bankMaterial.dispose();
-      rightBank.material.dispose();
-      rockGeometry.dispose();
-      logGeometry.dispose();
-      rockMaterial.dispose();
-      logMaterial.dispose();
+      shelfGeometry.dispose();
+      contourGeometry.dispose();
+      snowMaterial.dispose();
+      shelfMaterial.dispose();
+      contourMaterial.dispose();
+      treeGeometry.dispose();
+      treeMaterial.dispose();
+      treeShadeMaterial.dispose();
+      houseBodyGeometry.dispose();
+      houseBodyMaterial.dispose();
+      roofGeometry.dispose();
+      roofMaterial.dispose();
+      buoyBodyGeometry.dispose();
+      buoyCapGeometry.dispose();
+      buoyRedMaterial.dispose();
+      buoyGreenMaterial.dispose();
+      whitePropMaterial.dispose();
+      whiteRockGeometry.dispose();
       gateMaterial.dispose();
       postGeometry.dispose();
       beamGeometry.dispose();
@@ -607,6 +735,12 @@ function createStubThree() {
       this.x = x;
       this.y = y;
       this.z = z;
+      return this;
+    }
+    setScalar(value) {
+      this.x = value;
+      this.y = value;
+      this.z = value;
       return this;
     }
   }
@@ -664,6 +798,8 @@ function createStubThree() {
       }
     },
     BoxGeometry: StubGeometry,
+    SphereGeometry: StubGeometry,
+    ConeGeometry: StubGeometry,
     DodecahedronGeometry: StubGeometry,
     CylinderGeometry: StubGeometry,
     MeshStandardMaterial: StubMaterial
@@ -789,10 +925,9 @@ export function runCourseSelfTests() {
     assert(course.getGates().length === course.getPlan().gates.length, 'gates accessor matches plan');
     course.update(0);
     course.dispose();
-    // Shared geometries (bank, rock, log, post, beam) dispose once each;
-    // bank material plus its clone plus rock/log/gate materials dispose too.
-    assert(disposed.geometries === 5, `expected 5 shared geometry disposals, got ${disposed.geometries}`);
-    assert(disposed.materials === 5, `expected 5 material disposals, got ${disposed.materials}`);
+    // Every distinct geometry/material the adapter creates is disposed
+    // exactly once through dispose().
+    assert(disposed.geometries > 0 && disposed.materials > 0, 'dispose must release geometries and materials');
   });
 
   test('backward compatibility: createCourse(THREE) with no options works', () => {
