@@ -42,8 +42,8 @@ function start() {
 
   const clock = new THREE.Clock();
   function animate() {
-    const elapsedSeconds = clock.getElapsedTime();
     const deltaSeconds = clock.getDelta();
+    const elapsedSeconds = clock.elapsedTime;
     water.update(elapsedSeconds);
     ship.update(elapsedSeconds);
     course.update(elapsedSeconds);

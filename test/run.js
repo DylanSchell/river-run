@@ -102,7 +102,6 @@ test('score updates notify the score-table hook', () => {
   equal(game.getScore(), 200);
   // `addScore` updates the aggregate score; an empty table remains valid.
   equal(hooks.calls[hooks.calls.length - 1][2].score, 200);
-  equal(hooks.calls[hooks.calls.length - 1][2].score, 200);
 });
 
 test('game over emits the final lifecycle payload', () => {

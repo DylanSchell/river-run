@@ -1,0 +1,11 @@
+PASS src/main.js
+PASS src/scene.js
+PASS src/water.js
+PASS src/ship.js
+PASS src/course.js
+PASS src/audio.js
+PASS src/scores.js
+PASS src/app.js
+PASS test/run.js
+PASS test/check-syntax.js
+10/10 authored JavaScript files parsed by JSC
