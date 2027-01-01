@@ -40,21 +40,23 @@ export function createScene(THREE, options = {}) {
 
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
-  renderer.setClearColor(0x9fd9ef, 1);
+  renderer.setClearColor(0xe9f6fb, 1);
 
-  scene.fog = new THREE.Fog(0x9fd9ef, 40, 110);
+  // Bright high-key sky fog: pale, almost-white blue with no dark navy, so
+  // distant water and banks melt into a bright snowy horizon.
+  scene.fog = new THREE.Fog(0xe9f6fb, 40, 110);
 
-  // Soft sky/ground bounce plus a warm key light: enough shading contrast for
-  // the cartoon hull facets while keeping the water colors bright.
-  const ambient = new THREE.HemisphereLight(0xeaf9ff, 0x2e5d52, 1.9);
+  // Bright, soft fill from a near-white sky over a warm pale ground, plus a
+  // stronger warm key light: high-key cartoon lighting with gentle shading.
+  const ambient = new THREE.HemisphereLight(0xfdfefe, 0xd8e6ea, 2.6);
   scene.add(ambient);
 
-  const sun = new THREE.DirectionalLight(0xfff2d9, 2.4);
+  const sun = new THREE.DirectionalLight(0xfff6e8, 2.8);
   sun.position.set(-9, 20, 7);
   scene.add(sun);
 
-  // A cool rim light from behind adds separation between ship and water.
-  const rim = new THREE.DirectionalLight(0x9fd4ff, 0.55);
+  // A very soft cool rim keeps ship/bank separation without darkening mood.
+  const rim = new THREE.DirectionalLight(0xdcefff, 0.4);
   rim.position.set(10, 8, -14);
   scene.add(rim);
 
