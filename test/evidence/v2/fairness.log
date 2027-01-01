@@ -1,0 +1,28 @@
+seed  1: ok=true violations=0 groups=45 gates=5 minGap=4.200 maxGapJump=1.495 maxCentrelineOffset=5.799 density0m=0.000 density2km=2.500
+seed  2: ok=true violations=0 groups=61 gates=5 minGap=4.200 maxGapJump=1.489 maxCentrelineOffset=5.893 density0m=0.000 density2km=4.000
+seed  3: ok=true violations=0 groups=45 gates=5 minGap=4.200 maxGapJump=1.475 maxCentrelineOffset=5.895 density0m=0.000 density2km=4.500
+seed  4: ok=true violations=0 groups=41 gates=5 minGap=4.200 maxGapJump=1.488 maxCentrelineOffset=5.914 density0m=0.000 density2km=2.500
+seed  5: ok=true violations=0 groups=49 gates=5 minGap=4.200 maxGapJump=1.459 maxCentrelineOffset=5.988 density0m=0.000 density2km=3.000
+seed  6: ok=true violations=0 groups=45 gates=5 minGap=4.200 maxGapJump=1.479 maxCentrelineOffset=5.740 density0m=0.000 density2km=2.500
+seed  7: ok=true violations=0 groups=35 gates=5 minGap=4.200 maxGapJump=1.483 maxCentrelineOffset=5.715 density0m=0.000 density2km=3.500
+seed  8: ok=true violations=0 groups=51 gates=5 minGap=4.200 maxGapJump=1.462 maxCentrelineOffset=5.926 density0m=0.000 density2km=3.000
+seed  9: ok=true violations=0 groups=45 gates=5 minGap=4.200 maxGapJump=1.482 maxCentrelineOffset=5.957 density0m=0.000 density2km=1.000
+seed 10: ok=true violations=0 groups=43 gates=5 minGap=4.200 maxGapJump=1.396 maxCentrelineOffset=5.817 density0m=0.000 density2km=3.000
+seed 11: ok=true violations=0 groups=50 gates=5 minGap=4.200 maxGapJump=1.498 maxCentrelineOffset=5.808 density0m=0.000 density2km=3.000
+seed 12: ok=true violations=0 groups=42 gates=5 minGap=4.200 maxGapJump=1.496 maxCentrelineOffset=5.699 density0m=0.000 density2km=2.500
+seed 13: ok=true violations=0 groups=53 gates=5 minGap=4.200 maxGapJump=1.476 maxCentrelineOffset=5.515 density0m=0.000 density2km=2.000
+seed 14: ok=true violations=0 groups=51 gates=5 minGap=4.200 maxGapJump=1.419 maxCentrelineOffset=5.972 density0m=0.000 density2km=4.500
+seed 15: ok=true violations=0 groups=43 gates=5 minGap=4.200 maxGapJump=1.377 maxCentrelineOffset=5.969 density0m=0.000 density2km=3.000
+seed 16: ok=true violations=0 groups=41 gates=5 minGap=4.200 maxGapJump=1.483 maxCentrelineOffset=5.812 density0m=0.000 density2km=1.500
+seed 17: ok=true violations=0 groups=54 gates=5 minGap=4.200 maxGapJump=1.494 maxCentrelineOffset=5.991 density0m=0.000 density2km=6.000
+seed 18: ok=true violations=0 groups=42 gates=5 minGap=4.200 maxGapJump=1.373 maxCentrelineOffset=5.853 density0m=0.000 density2km=3.000
+seed 19: ok=true violations=0 groups=46 gates=5 minGap=4.200 maxGapJump=1.461 maxCentrelineOffset=5.672 density0m=0.000 density2km=3.500
+seed 20: ok=true violations=0 groups=39 gates=5 minGap=4.200 maxGapJump=1.464 maxCentrelineOffset=5.796 density0m=0.000 density2km=3.000
+seed 21: ok=true violations=0 groups=38 gates=5 minGap=4.200 maxGapJump=1.426 maxCentrelineOffset=5.865 density0m=0.000 density2km=3.000
+seed 22: ok=true violations=0 groups=40 gates=5 minGap=4.200 maxGapJump=1.357 maxCentrelineOffset=5.775 density0m=0.000 density2km=1.500
+seed 23: ok=true violations=0 groups=56 gates=5 minGap=4.200 maxGapJump=1.467 maxCentrelineOffset=5.408 density0m=0.000 density2km=2.500
+seed 24: ok=true violations=0 groups=43 gates=5 minGap=4.200 maxGapJump=1.486 maxCentrelineOffset=5.413 density0m=0.000 density2km=1.500
+seed 25: ok=true violations=0 groups=44 gates=5 minGap=4.200 maxGapJump=1.467 maxCentrelineOffset=5.553 density0m=0.000 density2km=3.500
+
+Course fairness: 25 seeds x 2500 m, total violations = 0, failing seeds = 0
+PASS: every seed satisfied the fairness contract with 0 violations.

@@ -165,13 +165,53 @@ export function createShip(THREE, options = {}) {
   const cabinGeometry = new THREE.BoxGeometry(1.7, 1.05, 1.9);
   outlined(cabinGeometry, cabinMaterial, [0, 1.55, -0.5]);
 
-  // Windows: two dark panes on the cabin front, one on each side.
-  const windowGeometry = new THREE.BoxGeometry(0.5, 0.38, 0.06);
-  outlined(windowGeometry, trimMaterial, [-0.4, 1.68, 0.47]);
-  outlined(windowGeometry, trimMaterial, [0.4, 1.68, 0.47]);
-  const sideWindowGeometry = new THREE.BoxGeometry(0.06, 0.38, 0.6);
-  outlined(sideWindowGeometry, trimMaterial, [-0.88, 1.68, -0.5]);
-  outlined(sideWindowGeometry, trimMaterial, [0.88, 1.68, -0.5]);
+  // --- Character face -------------------------------------------------------
+  // A friendly face across the deck: a pale oval face patch, two dark eyes,
+  // a smiling mouth, and blush cheeks. Purely additive decoration — it adds
+  // no hitboxes and changes no physics, control response, or the hull
+  // silhouette. The camera looks straight down, so the face is built flat
+  // on top (y-up) to read from above.
+  const facePatchGeometry = new THREE.CylinderGeometry(0.52, 0.52, 0.06, 20);
+  facePatchGeometry.scale(0.85, 1, 0.9);
+  const facePatchMaterial = new THREE.MeshStandardMaterial({
+    color: 0xfff3e2,
+    roughness: 0.65,
+    metalness: 0,
+    flatShading: true
+  });
+  outlined(facePatchGeometry, facePatchMaterial, [0, 1.27, 1.3]);
+
+  const eyeGeometry = new THREE.SphereGeometry(0.075, 10, 8);
+  eyeGeometry.scale(1, 0.5, 1);
+  const eyeMaterial = new THREE.MeshStandardMaterial({
+    color: 0x2b2430,
+    roughness: 0.35,
+    metalness: 0
+  });
+  outlined(eyeGeometry, eyeMaterial, [-0.17, 1.35, 1.38]);
+  outlined(eyeGeometry, eyeMaterial, [0.17, 1.35, 1.38]);
+
+  // Smiling mouth: the lower half of a flat dark torus arc, lying on the deck.
+  const mouthGeometry = new THREE.TorusGeometry(0.17, 0.045, 8, 16, Math.PI);
+  mouthGeometry.rotateX(Math.PI / 2);
+  mouthGeometry.rotateZ(Math.PI);
+  const mouth = new THREE.Mesh(mouthGeometry, eyeMaterial);
+  mouth.position.set(0, 1.33, 1.14);
+  group.add(mouth);
+
+  // Rosy cheeks for extra friendliness.
+  const cheekGeometry = new THREE.CylinderGeometry(0.08, 0.08, 0.03, 10);
+  const cheekMaterial = new THREE.MeshStandardMaterial({
+    color: 0xf2917e,
+    roughness: 0.7,
+    metalness: 0
+  });
+  const cheekLeft = new THREE.Mesh(cheekGeometry, cheekMaterial);
+  cheekLeft.position.set(-0.32, 1.32, 1.24);
+  group.add(cheekLeft);
+  const cheekRight = new THREE.Mesh(cheekGeometry, cheekMaterial);
+  cheekRight.position.set(0.32, 1.32, 1.24);
+  group.add(cheekRight);
 
   // Cabin roof.
   const roofGeometry = new THREE.BoxGeometry(1.95, 0.16, 2.15);
@@ -436,12 +476,14 @@ export function createShip(THREE, options = {}) {
       deckGeometry.dispose();
       railGeometry.dispose();
       cabinGeometry.dispose();
-      windowGeometry.dispose();
-      sideWindowGeometry.dispose();
       roofGeometry.dispose();
       stackGeometry.dispose();
       stackCapGeometry.dispose();
       mastGeometry.dispose();
+      facePatchGeometry.dispose();
+      eyeGeometry.dispose();
+      mouthGeometry.dispose();
+      cheekGeometry.dispose();
       flagGeometry.dispose();
       postGeometry.dispose();
       wakeGeometry.dispose();
@@ -453,6 +495,9 @@ export function createShip(THREE, options = {}) {
       trimMaterial.dispose();
       accentMaterial.dispose();
       flagMaterial.dispose();
+      facePatchMaterial.dispose();
+      eyeMaterial.dispose();
+      cheekMaterial.dispose();
       outlineMaterial.dispose();
       foamMaterial.dispose();
       bowFoamMaterial.dispose();

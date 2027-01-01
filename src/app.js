@@ -67,6 +67,9 @@ export function start(options = {}) {
   const status = documentNode.querySelector('#status');
   const scorePanel = documentNode.querySelector('#score-panel');
   const scoreList = documentNode.querySelector('#score-list');
+  // HUD presentation hooks exposed by index.html (UI-artist owned). Optional:
+  // injected test runtimes have no DOM HUD, so every call is guarded.
+  const hud = (windowNode && windowNode.RiverHUD) || null;
   const gameOverPanel = documentNode.querySelector('#game-over-panel');
   const finalScore = documentNode.querySelector('#final-score');
   const initialsForm = documentNode.querySelector('#initials-form');
@@ -102,6 +105,20 @@ export function start(options = {}) {
 
   function setText(node, value) {
     if (node) node.textContent = value;
+  }
+
+  // --- HUD wiring (presentation only; no game-state changes) --------------
+  // River Run ends a run on the first collision, so the hearts pill shows
+  // the run's three lives, dims one on the collision frame, then clears on
+  // the game-over transition.
+  const HEARTS_AT_RUN_START = 3;
+
+  function setHudScore(score) {
+    if (hud && typeof hud.setScore === 'function') hud.setScore(score);
+  }
+
+  function setHudHearts(remaining) {
+    if (hud && typeof hud.setHearts === 'function') hud.setHearts(remaining);
   }
 
   function renderScoreTable(entries) {
@@ -145,6 +162,8 @@ export function start(options = {}) {
       setText(status, `Level ${level} — run the river`);
       setGameOverPanel(false);
       renderScoreTable(entries || scoreStore.list());
+      setHudScore(0);
+      setHudHearts(HEARTS_AT_RUN_START);
       emitAudio('start', { level, state: GameState.Running });
       emitAudio('engine-start', { state: GameState.Running });
       emitAudio('water-start', { state: GameState.Running });
@@ -163,6 +182,7 @@ export function start(options = {}) {
           : `Game over — score ${score}`
       );
       renderScoreTable(tableBefore);
+      setHudHearts(0);
       emitAudio('game-over', { score, level, state: GameState.GameOver });
       // The high-score fanfare is emitted before the transition by
       // emitEndOfRunAudio(), because 'new-high-score' is a gameplay-time
@@ -178,6 +198,7 @@ export function start(options = {}) {
       if (scorePanel) {
         scorePanel.setAttribute('data-score', String((payload && payload.score) || 0));
       }
+      setHudScore((payload && payload.score) || 0);
     }
   });
 
@@ -188,6 +209,9 @@ export function start(options = {}) {
    */
   function emitEndOfRunAudio(collision, score) {
     if (collision) {
+      // Presentation only: dim one heart on the collision frame, matching
+      // the collision audio event that fires here.
+      setHudHearts(HEARTS_AT_RUN_START - 1);
       emitAudio('collision', { state: GameState.Running, cause: collision });
     }
     const summary = gameOverSummary(scoreStore.list(), score);
@@ -199,6 +223,8 @@ export function start(options = {}) {
   function beginRun() {
     game.start({ level: 1, scoreTable: scoreStore.list() });
     setText(status, `Level ${game.getLevel()} — run the river`);
+    setHudScore(0);
+    setHudHearts(HEARTS_AT_RUN_START);
   }
 
   /**
@@ -370,6 +396,7 @@ export function start(options = {}) {
       game.setScoreTable(scoreStore.list());
       const score = Math.floor(distanceMeters / METERS_PER_SCORE_UNIT);
       if (score > game.getScore()) game.addScore(score - game.getScore());
+      setHudScore(game.getScore());
       setText(status, `Level ${game.getLevel()} — ${Math.floor(distanceMeters)} m`);
 
       // Levels track distance so all nine committed level voice lines fire.
@@ -424,7 +451,10 @@ export function start(options = {}) {
       getAudioEvents: () => audioEvents.slice(),
       getPendingFinalScore: () => (pendingFinalScore ? { ...pendingFinalScore } : null),
       getCourseCompleted: () => courseCompleted,
-      step: (deltaSeconds) => frame(deltaSeconds)
+      step: (deltaSeconds) => frame(deltaSeconds),
+      // Harness-only freeze: stops the live rAF loop so virtual-time
+      // captures cannot advance the simulation past the posed frame.
+      dispose: () => { running = false; }
     });
   }
 
