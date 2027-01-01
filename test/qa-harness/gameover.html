@@ -269,7 +269,7 @@
       </svg>
     </button>
 
-    <script type="module" src="./src/app.js"></script>
+    <script type="module" src="../../src/app.js"></script>
     <script type="module">
       /**
        * HUD presentation hooks (UI-artist owned). The Captain wires these
@@ -331,6 +331,7 @@
       // End the run exactly like the collision path does.
       var score = Math.floor(rr.getDistanceMeters() / 10);
       rr.game.gameOver();
+      rr.dispose(); // stop the live loop before posing the panel
       var panel = document.getElementById('game-over-panel');
       if (panel) panel.hidden = false;
       var finalScore = document.getElementById('final-score');
@@ -358,9 +359,26 @@
       }
       window.RiverHUD.setScore(score);
       window.RiverHUD.setHearts(0);
-      // Freeze: stop the live loop so the virtual-time budget cannot
-      // advance the simulation past the posed game-over frame.
-      rr.dispose();
+      // Force ONE synchronous render of the posed scene AFTER the panel and
+      // table are in the DOM (the compositor may otherwise present a stale,
+      // blank frame under --run-all-compositor-stages-before-draw).
+      var v = rr.view;
+      try {
+        v.renderer.render(v.scene, v.camera);
+      } catch (e) {
+        document.title = 'QA:RENDERERR:' + (e && e.message ? e.message : e);
+        return;
+      }
+      // Hand the posed canvas to the compositor as an <img>: the live WebGL
+      // surface is not re-presented in this headless configuration. The
+      // panel/HUD are position:fixed and stack above the z-index:0 image.
+      var canvas = v.renderer.domElement;
+      canvas.style.display = 'none';
+      var img = document.createElement('img');
+      img.src = canvas.toDataURL('image/png');
+      img.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;z-index:0;';
+      // Insert BEFORE the other fixed elements so they paint on top.
+      document.body.insertBefore(img, document.body.firstChild);
       document.title = 'QA:GAMEOVER:score=' + score;
     }
     if (document.readyState === 'complete' || document.readyState === 'interactive') {

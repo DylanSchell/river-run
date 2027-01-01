@@ -11,8 +11,6 @@
   .grid { display: grid; grid-template-columns: 680px 1fr; gap: 1rem 1.5rem; align-items: start; }
   .grid img { width: 100%; height: auto; border-radius: 0.6rem; box-shadow: 0 0.2rem 1rem rgb(0 0 0 / 0.12); display: block; }
   .shots { display: grid; gap: 1rem; }
-  .shot { display: grid; grid-template-columns: 640px 1fr; gap: 1rem; align-items: start; }
-  .shot img { width: 640px; }
   table { border-collapse: collapse; width: 100%; margin-top: 1rem; background: #fff;
           border-radius: 0.6rem; overflow: hidden; box-shadow: 0 0.2rem 1rem rgb(0 0 0 / 0.08); }
   th, td { text-align: left; padding: 0.55rem 0.8rem; font-size: 0.88rem; vertical-align: top;
@@ -27,8 +25,10 @@
 <body>
 <h1>River Run visual overhaul v2 — before/after comparison</h1>
 <p class="meta">
-  Captured 2026-08-07 from branch <code>visual-qa</code> @ ab61f7a, headless Chrome 159
-  (swiftshader) at 1280×800 over <code>python3 -m http.server 8090</code>.
+  Recaptured on branch <code>visual-overhaul</code> @ 4c4a62d (World water fixes:
+  lighter flat water, foam waterline, denser props; red+green score dots),
+  headless Chrome 159 (swiftshader) at 1280×800 over
+  <code>python3 -m http.server 8090</code>.
   Target: <code>sample-rapids.png</code>. Old look: <code>reference-old.png</code>
   (pre-overhaul integration build).
 </p>
@@ -61,14 +61,14 @@
   <tr>
     <td>Banks</td>
     <td>Snow-white banks filling the frame, soft contour rings, white sphere-tree clusters and small white houses scattered densely.</td>
-    <td>Banks render snow-white with soft contour rings, sphere-tree clusters and white houses present; but a saturated blue vertical band separates the snow shelf from the channel, so the banks read as a stripe rather than an open field.</td>
-    <td class="gap">Partial — palette right, blue bank band + low prop density vs sample</td>
+    <td>Banks render snow-white with soft contour rings and denser sphere-tree clusters / white houses than the first v2 pass. A lighter blue shelf band still separates the snow field from the channel, softer than before but still visible.</td>
+    <td class="gap">Closer — density fixed; residual light-blue shelf band</td>
   </tr>
   <tr>
     <td>Water</td>
-    <td>Light-blue winding channel, roughly a third of frame width, with soft banks and visible bends.</td>
-    <td>Channel is a saturated royal blue (not light-blue), runs vertically and straight in every capture; no visible bend within the first ~250 m (bend amplitude ramps in after the fair-start zone).</td>
-    <td class="gap">Partial — hue too saturated, channel too wide/straight near the start</td>
+    <td>Light-blue winding channel with soft banks and visible bends.</td>
+    <td>Channel is now a lighter, flatter blue with a foam waterline edge along the banks (the World QA fix). Still fairly saturated vs the sample's pale blue, and straight in the early course (bend amplitude ramps in after the fair-start zone).</td>
+    <td class="gap">Closer — flat + foam landed; hue still a touch deep, early bends absent</td>
   </tr>
   <tr>
     <td>Boat</td>
@@ -79,20 +79,20 @@
   <tr>
     <td>HUD</td>
     <td>Two white pills: score with red/green dot (left), three red hearts (right).</td>
-    <td>Two white pills: score with green dot (left), three red hearts (right). Game-over card is a centered white panel with the high-score table and initials form.</td>
-    <td class="ok">Match (minor: single green dot vs red+green)</td>
+    <td>Two white pills: score with the red+green dot pair (sample match, landed in a0dc7fd) top-left, three red hearts top-right. Game-over card is a centered white panel with the high-score table and initials form.</td>
+    <td class="ok">Match</td>
   </tr>
   <tr>
     <td>Obstacles</td>
     <td>Red and green buoys with white caps, placed as passable gaps in the channel.</td>
-    <td>Red/green buoys with white caps render (visible flanking the game-over card). Not visible in the first ~120 m captures because the fair-start zone is intentionally obstacle-free.</td>
+    <td>Red/green buoys with white caps render (visible flanking the game-over card). Absent from the early-run captures because the fair-start zone is intentionally obstacle-free.</td>
     <td class="ok">Match (paint + caps; visibility gated by fair start)</td>
   </tr>
   <tr>
     <td>Lighting</td>
     <td>Bright, high-key, near-shadowless daylight; white world with soft ambient occlusion.</td>
-    <td>High-key lighting present on banks and props; the water shader carries strong internal glow/spot detail that reads darker and busier than the sample's flat light-blue.</td>
-    <td class="gap">Partial — banks high-key, water too busy/dark</td>
+    <td>High-key, bright world; the flatter water shader reads much closer to the sample than the first v2 pass (the busy internal glow is gone).</td>
+    <td class="ok">Match (flat high-key water)</td>
   </tr>
 </table>
 
@@ -108,12 +108,13 @@
   </div>
 </div>
 <p class="meta">
-  Honest summary: the overhaul landed the boat character, white pill HUD, snow palette,
-  contour rings and buoy paint, and the headless capture pipeline now rasterizes full
-  geometry (the previous CVDisplayLink blocker is gone with
-  <code>--enable-unsafe-swiftshader</code>). Remaining gaps versus the sample are the
-  over-saturated channel blue, the straight/wide early channel, the blue band between
-  snow shelf and water, and prop density on the banks. See visual-verification.md.
+  Summary: the boat character, white pill HUD with red+green dots, snow palette,
+  contour rings, buoy paint, flat light water with foam waterline, and denser bank
+  props all match or closely approach the sample. Remaining gaps are small: the
+  channel hue is still a touch more saturated than the sample's pale blue, the
+  light-blue shelf band between snow and water is still faintly visible, and the
+  first ~250 m are straight (bends ramp in after the fair-start zone). Capture
+  harness details and the full honest assessment live in visual-verification.md.
 </p>
 </body>
 </html>

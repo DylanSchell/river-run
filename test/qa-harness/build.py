@@ -1,4 +1,26 @@
-import re
+# Rebuild the QA harness pose pages from index.html.
+#
+# Run from the repository root:  python3 test/qa-harness/build.py
+#
+# The pages live under test/qa-harness/, so relative module URLs in the
+# injected probe and in index.html's own <script src> must be rebased to
+# the repository root (../../src/...).
+import os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+
+
+def rebase(html):
+    """Rewrite relative ./src and ./vendor URLs for a page two directory levels down."""
+    return (
+        html
+        .replace('src="./src/', 'src="../../src/')
+        .replace('url(./', 'url(../../')
+        .replace("from './", "from '../../")
+        .replace('import(\'./', "import('../")
+    )
+
 
 RUN_INJECT = """<script>
   // QA harness (visual-qa stage): deterministic pose via the window.riverRun
@@ -21,9 +43,28 @@ RUN_INJECT = """<script>
       key('keyup', 'ArrowLeft');
       window.RiverHUD.setScore(Math.max(24, Math.floor(window.riverRun.getDistanceMeters() / 10)));
       window.RiverHUD.setHearts(3);
-      // Freeze: no further simulation or rendering, so the virtual-time
-      // budget cannot advance the live rAF loop past the posed frame.
+      // Freeze: stop the live rAF loop, then force ONE synchronous render
+      // of the posed scene. Without this the compositor may present a frame
+      // captured before the posed geometry existed (blank capture under
+      // --run-all-compositor-stages-before-draw).
       window.riverRun.dispose();
+      try {
+        var v = window.riverRun.view;
+        v.renderer.render(v.scene, v.camera);
+      } catch (e) {
+        document.title = 'QA:RENDERERR:' + (e && e.message ? e.message : e);
+        return;
+      }
+      // Hand the canvas over to the compositor as an <img> so the posed
+      // pixels survive even if the live WebGL surface is not re-presented
+      // under --run-all-compositor-stages-before-draw.
+      var canvas = v.renderer.domElement;
+      canvas.style.display = 'none';
+      var img = document.createElement('img');
+      img.src = canvas.toDataURL('image/png');
+      img.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;z-index:0;';
+      // Insert BEFORE the other fixed elements so they paint on top.
+      document.body.insertBefore(img, document.body.firstChild);
       document.title = 'QA:RUNNING:dist=' + Math.floor(window.riverRun.getDistanceMeters());
     }
     if (document.readyState === 'complete' || document.readyState === 'interactive') {
@@ -69,6 +110,7 @@ GAMEOVER_INJECT = """<script>
       // End the run exactly like the collision path does.
       var score = Math.floor(rr.getDistanceMeters() / 10);
       rr.game.gameOver();
+      rr.dispose(); // stop the live loop before posing the panel
       var panel = document.getElementById('game-over-panel');
       if (panel) panel.hidden = false;
       var finalScore = document.getElementById('final-score');
@@ -96,9 +138,26 @@ GAMEOVER_INJECT = """<script>
       }
       window.RiverHUD.setScore(score);
       window.RiverHUD.setHearts(0);
-      // Freeze: stop the live loop so the virtual-time budget cannot
-      // advance the simulation past the posed game-over frame.
-      rr.dispose();
+      // Force ONE synchronous render of the posed scene AFTER the panel and
+      // table are in the DOM (the compositor may otherwise present a stale,
+      // blank frame under --run-all-compositor-stages-before-draw).
+      var v = rr.view;
+      try {
+        v.renderer.render(v.scene, v.camera);
+      } catch (e) {
+        document.title = 'QA:RENDERERR:' + (e && e.message ? e.message : e);
+        return;
+      }
+      // Hand the posed canvas to the compositor as an <img>: the live WebGL
+      // surface is not re-presented in this headless configuration. The
+      // panel/HUD are position:fixed and stack above the z-index:0 image.
+      var canvas = v.renderer.domElement;
+      canvas.style.display = 'none';
+      var img = document.createElement('img');
+      img.src = canvas.toDataURL('image/png');
+      img.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;z-index:0;';
+      // Insert BEFORE the other fixed elements so they paint on top.
+      document.body.insertBefore(img, document.body.firstChild);
       document.title = 'QA:GAMEOVER:score=' + score;
     }
     if (document.readyState === 'complete' || document.readyState === 'interactive') {
@@ -111,9 +170,11 @@ GAMEOVER_INJECT = """<script>
 """
 
 for mode, inj in [('running', RUN_INJECT), ('gameover', GAMEOVER_INJECT)]:
-    # Run from the repository root: python3 test/qa-harness/build.py
-    p = f'test/qa-harness/{mode}.html'
-    html = open('index.html').read()
+    with open(os.path.join(ROOT, 'index.html')) as f:
+        html = f.read()
+    html = rebase(html)
     html = html.replace('</body>', inj + '\n</body>')
-    open(p, 'w').write(html)
-    print(p, 'built', mode, 'harness' in inj)
+    out = os.path.join(HERE, f'{mode}.html')
+    with open(out, 'w') as f:
+        f.write(html)
+    print(out, 'built', mode)
