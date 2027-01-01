@@ -66,6 +66,17 @@ export function createShip(THREE, options = {}) {
   // and wake trails streaming down-frame, exactly like the sample.
   group.rotation.y = options.rotationY ?? Math.PI;
 
+  // --- Visual boat scale ---------------------------------------------------
+  // The sample's boat reads at ~10-12% of frame height; the hull built at
+  // 1:1 metres read too small. The whole vessel rides inside a `vessel`
+  // container scaled up visually. The hitbox and control response live in
+  // app.js/world space and are untouched; the wake stays in world units.
+  const VESSEL_SCALE = options.vesselScale ?? 1.35;
+  const vessel = new THREE.Group();
+  vessel.name = 'vessel';
+  vessel.scale.setScalar(VESSEL_SCALE);
+  group.add(vessel);
+
   // --- Materials ----------------------------------------------------------
   const hullMaterial = new THREE.MeshStandardMaterial({
     color: options.hullColor ?? 0xc8542f,
@@ -110,7 +121,7 @@ export function createShip(THREE, options = {}) {
     if (position) mesh.position.set(position[0], position[1], position[2]);
     if (rotation) mesh.rotation.set(rotation[0], rotation[1], rotation[2]);
     const outline = addOutline(THREE, mesh, outlineMaterial);
-    group.add(mesh, outline);
+    vessel.add(mesh, outline);
     outlinedMeshes.push(mesh);
     return mesh;
   }
@@ -163,7 +174,7 @@ export function createShip(THREE, options = {}) {
   rail.rotation.x = Math.PI / 2;
   rail.scale.set(1.28, 2.62, 1);
   rail.position.set(0, 1.06, 0.15);
-  group.add(rail);
+  vessel.add(rail);
 
   // --- Cabin, smokestack, mast ---------------------------------------------
   const cabinGeometry = new THREE.BoxGeometry(1.7, 1.05, 1.9);
@@ -201,7 +212,7 @@ export function createShip(THREE, options = {}) {
   mouthGeometry.rotateZ(Math.PI);
   const mouth = new THREE.Mesh(mouthGeometry, eyeMaterial);
   mouth.position.set(0, 1.33, 1.14);
-  group.add(mouth);
+  vessel.add(mouth);
 
   // Rosy cheeks for extra friendliness.
   const cheekGeometry = new THREE.CylinderGeometry(0.08, 0.08, 0.03, 10);
@@ -212,10 +223,10 @@ export function createShip(THREE, options = {}) {
   });
   const cheekLeft = new THREE.Mesh(cheekGeometry, cheekMaterial);
   cheekLeft.position.set(-0.32, 1.32, 1.24);
-  group.add(cheekLeft);
+  vessel.add(cheekLeft);
   const cheekRight = new THREE.Mesh(cheekGeometry, cheekMaterial);
   cheekRight.position.set(0.32, 1.32, 1.24);
-  group.add(cheekRight);
+  vessel.add(cheekRight);
 
   // Cabin roof.
   const roofGeometry = new THREE.BoxGeometry(1.95, 0.16, 2.15);
@@ -236,7 +247,7 @@ export function createShip(THREE, options = {}) {
   flagGeometry.translate(0.5, 0, 0);
   const flag = new THREE.Mesh(flagGeometry, flagMaterial);
   flag.position.set(0.03, 2.55, 2.0);
-  group.add(flag);
+  vessel.add(flag);
 
   // Bow rail posts for silhouette interest.
   const postGeometry = new THREE.CylinderGeometry(0.05, 0.05, 0.5, 6);
@@ -276,29 +287,30 @@ export function createShip(THREE, options = {}) {
         float u = (vUv.x - 0.5) * 3.4;
         float v = 1.0 - vUv.y;
 
-        // Two trail lines: clearly separated near-parallel lines with a
-        // slight aft spread, so the pair reads as two distinct trails.
-        float spread = 0.42 + v * 0.34;
+        // Two trail lines starting AT the stern and diverging outward as
+        // they stream aft, like the sample's V-shaped wake. The spread is
+        // near zero at the stern so both trails visibly emanate from the
+        // hull, then open up downstream.
+        float spread = 0.30 + v * 0.95;
 
-        // Crisp band: each trail is a bold white ribbon (~0.24 wide near
-        // the stern, flaring slightly aft) with hard-ish edges, like the
-        // sample's painted wake lines.
-        float halfWidth = 0.15 + v * 0.03;
+        // Crisp band: each trail is a white ribbon, slightly wider and
+        // softer as it ages downstream, like the sample.
+        float halfWidth = 0.13 + v * 0.09;
         float distL = abs(u + spread);
         float distR = abs(u - spread);
         float line = smoothstep(halfWidth, halfWidth * 0.45, min(distL, distR));
 
         // Churn where the trails meet the stern: a small white wedge tying
         // both lines to the hull, like the sample.
-        float churn = smoothstep(0.34, 0.10, length(vec2(u * 1.4, (v - 0.015) * 4.0)));
+        float churn = smoothstep(0.36, 0.10, length(vec2(u * 1.4, (v - 0.015) * 3.6)));
 
-        // Fade the trails out only near the far end of the quad so they
-        // stay crisp along most of their length.
-        float fade = smoothstep(1.0, 0.45, v);
+        // Fade steadily from the stern aft so the trails dissolve into
+        // the water downstream instead of running to the frame edge.
+        float fade = pow(smoothstep(0.95, 0.05, v), 1.05);
         float border = smoothstep(0.0, 0.05, vUv.x) * smoothstep(1.0, 0.95, vUv.x)
                      * smoothstep(0.0, 0.02, vUv.y) * smoothstep(1.0, 0.98, vUv.y);
 
-        float alpha = clamp(max(line, churn * 0.9), 0.0, 1.0) * 0.97 * fade * border;
+        float alpha = clamp(max(line * fade, churn * 0.9), 0.0, 1.0) * 0.97 * border;
         if (alpha < 0.01) discard;
         gl_FragColor = vec4(uFoamColor, alpha);
       }

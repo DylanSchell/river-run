@@ -45,6 +45,26 @@ const SHIP_WORLD_Z = -6;
 /** Course distance of the ship's cross-section: d = travel - SHIP_WORLD_Z. */
 const SHIP_COURSE_OFFSET = -SHIP_WORLD_Z;
 
+// The plan's own bend shape (identical parameters to generateCoursePlan's
+// centreline for the default channel half-width), so the visual meander in
+// start() can be a PURE function of distance shared by water and banks
+// without waiting on the generated plan. Visual only.
+function defaultCentrelineAt(distance) {
+  const fairStart = 250;
+  if (distance <= fairStart) return 0;
+  const d = distance - fairStart;
+  const fadeRaw = Math.min(1, d / 150);
+  const fade = fadeRaw * fadeRaw * (3 - 2 * fadeRaw);
+  const progress = Math.min(1, d / 2000);
+  const amplitude = 2.0 + (6.0 - 2.0) * progress;
+  const wavelength = 220 + (140 - 220) * progress;
+  const bendPhase = 0.9;
+  const wave = Math.sin((d / wavelength) * Math.PI * 2 + bendPhase);
+  const swell = Math.sin((d / (wavelength * 2.7)) * Math.PI * 2 + bendPhase * 1.7);
+  const offset = fade * (wave * 0.75 + swell * 0.25) * amplitude;
+  return Math.max(-6.6, Math.min(6.6, offset));
+}
+
 /**
  * Browser composition root. It connects the validated specialist modules but
  * deliberately contains no gameplay, shader, asset-loading, or persistence
@@ -78,12 +98,30 @@ export function start(options = {}) {
 
   const scoreStore = createScoreStoreImpl();
   const view = createSceneImpl(sceneTHREE, { canvas });
-  // The water ribbon follows the course plan's own centreline (visual only:
-  // the plan data and collision are untouched), so the painted channel
-  // always lines up with the scrolling channel the ship is clamped inside.
-  const course = createCourseImpl(sceneTHREE);
+  // The painted world swings wider than the plan's bend sway so the visible
+  // channel shows obvious S-curves like the sample. The visual meander line
+  // (visualCentreAt) and the visual channel width are PURE functions of
+  // distance — the same parameters water.js and course.js fall back to when
+  // run standalone — and are shared by the water ribbon and the snow banks,
+  // so water always meets snow at the painted waterline. Visual only: the
+  // course plan, collision, and the ship's clamp are untouched, and the
+  // visual channel (plan half-width + 4 m) fully contains the collision band.
+  const visualCentreAt = (distance) => {
+    const bendPhase = 0.9;
+    const base = defaultCentrelineAt(Math.max(0, distance)) * 1.6;
+    const swell = Math.sin((distance / 175) * Math.PI * 2 + bendPhase * 1.31);
+    const slowSwell = Math.sin((distance / (175 * 2.6)) * Math.PI * 2 + bendPhase * 0.7);
+    return base + swell * 11 + slowSwell * 4.2;
+  };
+  const visualChannelHalfWidthMeters = 12 + 7;
+  const course = createCourseImpl(sceneTHREE, {
+    visualCentrelineAt: visualCentreAt,
+    visualChannelHalfWidthMeters
+  });
   const water = createWaterImpl(sceneTHREE, {
-    centrelineAt: (distance) => course.getPlan().centrelineAt(distance)
+    centrelineAt: (distance) => course.getPlan().centrelineAt(distance),
+    planHalfWidthMeters: course.getPlan().channelHalfWidthMeters,
+    visualChannelHalfWidthMeters
   });
   const ship = createShipImpl(sceneTHREE);
   const audio = createAudioImpl({ volume: 0.6 });

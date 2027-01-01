@@ -494,7 +494,7 @@ export function createCourse(THREE, options = {}) {
     emissiveIntensity: 0
   });
   const contourMaterial = new THREE.MeshStandardMaterial({
-    color: 0xc2cfdd,
+    color: 0xaebfd2,
     roughness: 0.9,
     metalness: 0,
     emissive: 0x000000
@@ -510,7 +510,21 @@ export function createCourse(THREE, options = {}) {
   // and water always meet at the same line. This is purely visual: the
   // field is built in the course group's local space from the plan's
   // centreline data; collision and the plan itself are untouched.
-  const fieldInner = plan.channelHalfWidthMeters;
+  const visualCentreAt = typeof options.visualCentrelineAt === 'function'
+    ? options.visualCentrelineAt
+    : (distance) => {
+        const bendPhase = 0.9;
+        const base = plan.centrelineAt(Math.max(0, distance)) * 1.6;
+        const swell = Math.sin((distance / 175) * Math.PI * 2 + bendPhase * 1.31);
+        const slowSwell = Math.sin((distance / (175 * 2.6)) * Math.PI * 2 + bendPhase * 0.7);
+        return base + swell * 11 + slowSwell * 4.2;
+      };
+  const visualHalfWidth = Number.isFinite(options.visualChannelHalfWidthMeters)
+    ? options.visualChannelHalfWidthMeters
+    : plan.channelHalfWidthMeters + 7;
+  // Inner edge = the painted waterline + a 1.2 m snow overlap under the
+  // foam strip, so no water edge is ever exposed raw.
+  const fieldInner = visualHalfWidth + 1.2;
   const fieldWidth = fieldHalfWidth - fieldInner;
   // Build each bank as a swept strip: for every z station the inner edge
   // sits at centrelineAt(distance) +/- channelHalfWidth, the outer edge at
@@ -524,7 +538,10 @@ export function createCourse(THREE, options = {}) {
     for (let row = 0; row < bankStations; row += 1) {
       const z = bankCenterZ + bankLength / 2 - (row / (bankStations - 1)) * bankLength;
       const distance = -z; // course-group local space: distance = -localZ
-      const centre = plan.centrelineAt(Math.max(0, distance));
+      // The inner edge follows the SAME visual meander line the water
+      // ribbon paints (visualCentreAt), so the snow always meets the water
+      // at the painted waterline — including inside the visible S-curve.
+      const centre = visualCentreAt(Math.max(0, distance));
       const innerX = centre + side * fieldInner;
       const outerX = side * fieldHalfWidth;
       const i = row * 2;
@@ -562,52 +579,33 @@ export function createCourse(THREE, options = {}) {
   buildBankField(-1);
   buildBankField(1);
 
-  // Contour lines: the sample's terrain is marked with THIN GRAY contour
-  // curves winding across the snow. They read as thin outlines, so they
-  // are narrow flat ribbons in a gray a shade darker than the snow
-  // (white-on-white strips shade identically to the ground and vanish).
-  function addContourLine(side, offsetBase, lineSeed) {
-    const segments = 64;
-    const segmentLength = bankLength / segments;
-    const lineGeometry = new THREE.BoxGeometry(0.34, 0.1, segmentLength * 1.35);
-    for (let i = 0; i < segments; i += 1) {
-      const z = bankCenterZ - bankLength / 2 + (i + 0.5) * segmentLength;
-      const wobble =
-        Math.sin(z * 0.045 + lineSeed * 6.3 + side) * 2.6 +
-        Math.sin(z * 0.013 + lineSeed * 2.1) * 4.5;
-      const contour = new THREE.Mesh(lineGeometry, contourMaterial);
-      contour.position.set(side * (offsetBase + wobble), 0.33, z);
-      group.add(contour);
-    }
-  }
-  for (const side of [-1, 1]) {
-    addContourLine(side, 19.0, hash01(side * 31 + 7));
-    addContourLine(side, 27.0, hash01(side * 57 + 13));
-    addContourLine(side, 37.0, hash01(side * 83 + 29));
-    addContourLine(side, 50.0, hash01(side * 113 + 41));
-  }
-
-  // Contour RINGS: thin concentric gray ring outlines on the snow, like
-  // the nested terrain contours in the sample. A handful of seeded ring
-  // centres per side; each centre carries 2-4 thin rings at growing radii.
-  // A few dozen ring meshes; track their geometries for disposal.
+  // Contour RINGS: the sample's snow is marked with short CONCENTRIC ring
+  // outlines hugging the tree/house clusters in the ground plane — never
+  // long vertical lines. Each seeded cluster centre gets 2-4 thin closed
+  // torus rings at growing radii, sunk into the snow so only their tops
+  // peek through as thin terrain contours around the props.
   const contourRingGeometries = [];
   function addContourRings() {
-    const ringCount = 20;
+    const ringCount = 150;
     for (let i = 0; i < ringCount; i += 1) {
       const side = i % 2 === 0 ? -1 : 1;
       const ringSeed = (plan.seed ^ (0xc0ffee + i * 2654435761)) >>> 0;
-      const radius = 3.5 + hash01(ringSeed) * 7;
+      const radius = 2.2 + hash01(ringSeed) * 3.8;
       const z = bankCenterZ + bankLength / 2 - hash01(ringSeed + 1) * bankLength;
-      const x = side * (fieldInner + 10 + hash01(ringSeed + 2) * 55);
+      // Sit the rings on the prop scatter columns (the scatter lives from
+      // ~22 m out in 8.5 m steps) so they read as contours AROUND clusters.
+      const columnStep = Math.floor(hash01(ringSeed + 5) * 8);
+      const x = side * (visualHalfWidth + 11 + columnStep * 8.5 + (hash01(ringSeed + 2) - 0.5) * 5);
       const ringsPerCentre = 2 + Math.floor(hash01(ringSeed + 3) * 3);
       const ringMeshes = [];
       for (let ring = 0; ring < ringsPerCentre; ring += 1) {
-        const r = radius * (1 + ring * 0.5);
-        const torus = new THREE.TorusGeometry(r, 0.12, 5, 44);
+        const r = radius * (1 + ring * 0.55);
+        const torus = new THREE.TorusGeometry(r, 0.16, 5, 56);
         const mesh = new THREE.Mesh(torus, contourMaterial);
         mesh.rotation.x = -Math.PI / 2;
-        mesh.position.set(x + (hash01(ringSeed + 10 + ring) - 0.5) * 3, 0.33, z);
+        // Sunk just under the snow surface: only the top of the tube peeks
+        // through as a thin closed ring in the ground plane.
+        mesh.position.set(x + (hash01(ringSeed + 10 + ring) - 0.5) * 2, 0.26, z);
         group.add(mesh);
         ringMeshes.push(mesh);
       }
@@ -630,6 +628,23 @@ export function createCourse(THREE, options = {}) {
   const roofGeometry = new THREE.ConeGeometry(1.05, 0.7, 4);
   const roofMaterial = new THREE.MeshStandardMaterial({ color: 0xd9e4ee, roughness: 0.85, metalness: 0 });
   const propGeometry = new THREE.BoxGeometry(0.35, 0.3, 0.35);
+  // Soft contact shadow: a flat dark-tinted disc lying on the snow under
+  // every tree cluster and house, so props sit ON the terrain instead of
+  // floating above it (the sample's soft grounding shadows).
+  const contactShadowGeometry = new THREE.CircleGeometry(1, 18);
+  const contactShadowMaterial = new THREE.MeshBasicMaterial({
+    color: 0x8fa3b8,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false
+  });
+  function addContactShadow(x, z, radius) {
+    const shadow = new THREE.Mesh(contactShadowGeometry, contactShadowMaterial);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.set(x, 0.32, z);
+    shadow.scale.setScalar(radius);
+    group.add(shadow);
+  }
 
   const cellSize = 6;
   const cellsZ = Math.ceil(bankLength / cellSize);
@@ -652,6 +667,8 @@ export function createCourse(THREE, options = {}) {
           // sample's sphere-tree look. Radii are big enough to read as
           // chunky cartoon trees at the sample framing.
           const blobs = 2 + Math.floor(hash01(cellSeed + 3) * 4);
+          // One soft contact shadow spanning the cluster footprint.
+          addContactShadow(x, z + 0.4, 2.6 + hash01(cellSeed + 4) * 1.6);
           for (let blob = 0; blob < blobs; blob += 1) {
             const radius = 1.1 + hash01(cellSeed + 10 + blob * 7) * 1.7;
             const blobX = x + (hash01(cellSeed + 30 + blob * 3) - 0.5) * 4.2;
@@ -689,6 +706,7 @@ export function createCourse(THREE, options = {}) {
           house.add(body, roof);
           house.position.set(x, 0.3, z);
           house.rotation.y = hash01(cellSeed + 7) * Math.PI;
+          addContactShadow(x, z, 1.6);
           body.castShadow = true;
           roof.castShadow = true;
           group.add(house);
@@ -696,6 +714,7 @@ export function createCourse(THREE, options = {}) {
           // Small dark-accented props: stumps, crates, marker dots.
           const prop = new THREE.Mesh(propGeometry, darkAccentMaterial);
           prop.position.set(x, 0.42, z);
+          addContactShadow(x, z, 0.7);
           prop.scale.setScalar(0.6 + hash01(cellSeed + 8) * 0.9);
           prop.rotation.y = hash01(cellSeed + 9) * Math.PI;
           group.add(prop);
@@ -828,6 +847,8 @@ export function createCourse(THREE, options = {}) {
       roofGeometry.dispose();
       roofMaterial.dispose();
       propGeometry.dispose();
+      contactShadowGeometry.dispose();
+      contactShadowMaterial.dispose();
       buoyBodyGeometry.dispose();
       buoyCapGeometry.dispose();
       buoyRedMaterial.dispose();
