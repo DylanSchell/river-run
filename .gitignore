@@ -1,0 +1,10 @@
+# macOS metadata
+.DS_Store
+
+# R3 QA evidence: generated frame captures (regenerate with
+#   osascript -l JavaScript test/r3-evidence.run.js)
+test/evidence/r3/captures/
+
+# Generated pose pages for headless capture (rebuilt by the runner via
+# test/qa-harness/r3-pages.py on every run)
+test/qa-harness/r3-pages/
