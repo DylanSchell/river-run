@@ -12,6 +12,13 @@
  *
  * The vessel, its wake trail, and its bow foam are all procedural Three.js
  * primitives and shaders; nothing is loaded at runtime.
+ *
+ * Round 4: `group` is a world anchor (position only, never rotated). The hull
+ * and everything that banks/yaws/pitches live under a `steering` group, so
+ * the wake ribbon — a world-space ring buffer of stern positions advected
+ * downstream with the current — stays painted on the water through turns.
+ * Speed (the `speed` control, i.e. holding Up) drives trail length, width and
+ * opacity, bow foam, a bow-spray V and the pennant's vertex wave.
  */
 
 const OUTLINE_COLOR = 0x17303f;
@@ -63,8 +70,8 @@ export function createShip(THREE, options = {}) {
   // Bow up-screen: the hull silhouette is built with the bow toward +z and
   // the top-down camera puts -z at the TOP of the frame, so the vessel
   // rides a half-turn — bow (and face) toward the oncoming course, stern
-  // and wake trails streaming down-frame, exactly like the sample.
-  group.rotation.y = options.rotationY ?? Math.PI;
+  // and wake trails streaming down-frame, exactly like the sample. The
+  // half-turn lives on the `steering` group below; `group` stays unrotated.
 
   // --- Visual boat scale ---------------------------------------------------
   // The sample's boat reads at ~10-12% of frame height; the hull built at
@@ -73,10 +80,20 @@ export function createShip(THREE, options = {}) {
   // previous on-screen size). Hitbox and control response live in
   // app.js/world space and are untouched; the wake stays in world units.
   const VESSEL_SCALE = options.vesselScale ?? 2.2;
+  // Steering group: everything that banks/yaws/pitches with the boat lives
+  // under `steering`. `group` itself stays an unrotated world anchor (only
+  // its x/z position is steered by app.js), so water-surface effects (wake
+  // ribbon, bow foam, bow spray, stern rings) parented to `group` never
+  // inherit the hull's steering rotation — the wake stays on the water when
+  // the boat turns instead of sliding left/right with the bow.
+  const steering = new THREE.Group();
+  steering.name = 'steering';
+  steering.rotation.y = options.rotationY ?? Math.PI;
+  group.add(steering);
   const vessel = new THREE.Group();
   vessel.name = 'vessel';
   vessel.scale.setScalar(VESSEL_SCALE);
-  group.add(vessel);
+  steering.add(vessel);
 
   // --- Materials ----------------------------------------------------------
   const hullMaterial = new THREE.MeshStandardMaterial({
@@ -109,9 +126,41 @@ export function createShip(THREE, options = {}) {
     metalness: 0.08,
     flatShading: true
   });
-  const flagMaterial = new THREE.MeshBasicMaterial({
-    color: options.flagColor ?? 0xe2483d,
-    side: THREE.DoubleSide
+  // Pennant: vertex-animated streamer. `uWind` is the smoothed throttle
+  // (0..1) — wind grows the waves, the flutter speed and the fly length, so
+  // holding Up visibly whips the pennant out behind the mast.
+  const flagMaterial = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uWind: { value: 0 },
+      uColor: { value: new THREE.Color(options.flagColor ?? 0xe2483d) },
+      uStripe: { value: new THREE.Color(0xfdf6e3) }
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uWind;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        // x runs 0 (mast luff) .. 1 (fly); waves grow along the fly.
+        float k = position.x;
+        vec3 p = position;
+        p.z += sin(k * 5.5 - uTime * (6.0 + uWind * 10.0)) * (0.1 + uWind * 0.42) * k;
+        p.y += sin(k * 3.5 - uTime * (5.0 + uWind * 8.0)) * (0.04 + uWind * 0.14) * k;
+        p.x *= 0.8 + uWind * 0.55;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform vec3 uStripe;
+      varying vec2 vUv;
+      void main() {
+        float band = step(0.5, fract(vUv.x * 2.0));
+        gl_FragColor = vec4(mix(uColor, uStripe, band * 0.85), 1.0);
+      }
+    `
   });
 
   const outlineMaterial = createToonOutlineMaterial(THREE);
@@ -242,10 +291,10 @@ export function createShip(THREE, options = {}) {
   // Mast at the bow with a waving pennant.
   const mastGeometry = new THREE.CylinderGeometry(0.05, 0.07, 1.7, 8);
   outlined(mastGeometry, trimMaterial, [0, 1.85, 2.0]);
-  const flagGeometry = new THREE.PlaneGeometry(1.0, 0.4, 8, 1);
-  // Move the geometry so the pennant's luffing edge sits at the mesh origin,
-  // letting rotation.y flutter it around the mast attachment point.
-  flagGeometry.translate(0.5, 0, 0);
+  const flagGeometry = new THREE.PlaneGeometry(1.25, 0.5, 8, 1);
+  // Move the geometry so the pennant's luffing edge sits at the mesh origin
+  // (the mast attachment point); the vertex shader streams it from there.
+  flagGeometry.translate(0.625, 0, 0);
   const flag = new THREE.Mesh(flagGeometry, flagMaterial);
   flag.position.set(0.03, 2.55, 2.0);
   vessel.add(flag);
@@ -262,6 +311,7 @@ export function createShip(THREE, options = {}) {
     depthTest: false,
     uniforms: {
       uTime: { value: 0 },
+      uOpacity: { value: 1 },
       uFoamColor: { value: new THREE.Color(0xf4fbff) }
     },
     vertexShader: /* glsl */ `
@@ -273,6 +323,7 @@ export function createShip(THREE, options = {}) {
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
+      uniform float uOpacity;
       uniform vec3 uFoamColor;
       varying vec2 vUv;
 
@@ -329,45 +380,35 @@ export function createShip(THREE, options = {}) {
                      * smoothstep(0.0, 0.02, vUv.y) * smoothstep(1.0, 0.98, vUv.y);
 
         float alpha = clamp(max(max(core, flecks * 0.8) * fade, churn * 0.95), 0.0, 1.0) * 0.97 * border;
+        alpha *= uOpacity;
         if (alpha < 0.01) discard;
         gl_FragColor = vec4(uFoamColor, alpha);
       }
     `
   });
 
-  // Steering-aware ribbon: instead of a static quad pinned to the hull, a
-  // position-history buffer (sampled every 0.095 s, newest first, the
-  // reference `o.unshift(o.pop()); o[0].set(l, c, 0)` shape) records where
-  // the stern has been. The trail is a segment strip rebuilt each frame
-  // from that history, so it bends with steering: the stern end stays
-  // anchored at the hull while each further row eases toward the older
-  // samples, hanging in the water the stern previously crossed — the
-  // ribbon curves through turns and straightens out when the turn is
-  // released.
-  const WAKE_HISTORY_SAMPLES = 8;
-  const WAKE_HISTORY_INTERVAL = 0.095; // seconds between history samples
-  const WAKE_SEGMENTS = 10;
-  const WAKE_LENGTH_METERS = 24.0; // world-space trail length (matches quad)
-  // History entries hold the stern's lateral position in the ship group's
-  // local frame (group.position.x, the frame app.js steers in). The buffer
-  // is seeded flat behind the stern so frame one renders a straight trail.
-  const wakeHistory = [];
-  for (let i = 0; i < WAKE_HISTORY_SAMPLES; i += 1) {
-    wakeHistory.push({ x: 0 });
-  }
-  let wakeHistoryAccumulator = 0;
-  // Segment strip: (WAKE_SEGMENTS + 1) rows of 2 vertices, built in the
-  // mesh's local space (rotation.x = -90deg maps local +y to world -z and
-  // keeps local x as world x). The foam fragment shader keys its bright
-  // stern churn to v = 1.0 - uv.y ~ 0.015, i.e. uv.y ~ 1, so row 0 carries
-  // uv.y = 1 and MUST sit at the stern anchor (local -y, the hull end):
-  // row 0 is the newest history sample, pinned at the ship, while the
-  // further rows stream aft toward the far end (local +y). This is the
-  // original static quad's convention (uv.y=1 edge = stern churn).
-  // (R3 bugfix: the ribbon rebuild had placed row 0 at local +y — the FAR
-  // end — inverting the trail against the shader, so the bright churn sat
-  // downstream, the border fade landed on the hull, and the frame showed no
-  // foam at the stern.)
+  // --- World-space wake ribbon -------------------------------------------
+  // The trail is a ring buffer of stern positions in WORLD space, advected
+  // downstream with the current like the reference
+  //   trail.unshift({ x: sternX, z: sternZ }); trail.pop();
+  // `group` (the wake's parent) is never rotated by steering — the hull and
+  // its banking live under `steering` — so these vertices are built directly
+  // in world-aligned XZ. A turn leaves the ribbon hanging on the water behind
+  // the stern (each row is where the stern actually was) instead of dragging
+  // the whole trail around with the bow ("wake slides left/right").
+  const WAKE_POINT_COUNT = 40;      // ring-buffer samples kept
+  const WAKE_POINT_SPACING = 0.9;   // metres of flow between samples
+  const WAKE_SEGMENTS = 16;         // rows rebuilt along the ribbon each frame
+  const WAKE_HALF_WIDTH = 5.5;      // half of the shader quad's 11 m width
+  const WAKE_LENGTH_CRUISE = 14.0;  // visible trail length at low throttle
+  const WAKE_LENGTH_FULL = 34.0;    // visible trail length at full throttle
+  const WAKE_FLOW_SPEED = 10.0;     // downstream drift (matches the run speed)
+  const STERN_LOCAL_Z = -2.8 * VESSEL_SCALE; // stern hull point, vessel-local
+  const BOW_LOCAL_Z = 2.9 * VESSEL_SCALE;    // bow tip, vessel-local
+  const trail = [];                 // world-space { x, z }, newest first
+  let trailResidual = 0;
+  let lastSternX = basePosition.x;
+  let lastSternZ = basePosition.z - STERN_LOCAL_Z;
   const wakePositions = new Float32Array((WAKE_SEGMENTS + 1) * 2 * 3);
   const wakeUvs = new Float32Array((WAKE_SEGMENTS + 1) * 2 * 2);
   const wakeIndices = [];
@@ -376,29 +417,95 @@ export function createShip(THREE, options = {}) {
     wakeIndices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
   }
   for (let row = 0; row <= WAKE_SEGMENTS; row += 1) {
-    const v = 1 - row / WAKE_SEGMENTS; // 1 at the stern row, 0 at the far end
-    const y = (0.5 - v) * WAKE_LENGTH_METERS; // local y: -12 at stern, +12 far
+    // Row 0 is the stern anchor (uv.y = 1 -> the shader's bright churn end);
+    // each further row lies one step further downstream along the ribbon.
+    const v = 1 - row / WAKE_SEGMENTS;
     wakeUvs[row * 4] = 0;
     wakeUvs[row * 4 + 1] = v;
     wakeUvs[row * 4 + 2] = 1;
     wakeUvs[row * 4 + 3] = v;
-    wakePositions[row * 6] = -5.5;
-    wakePositions[row * 6 + 1] = y;
-    wakePositions[row * 6 + 2] = 0;
-    wakePositions[row * 6 + 3] = 5.5;
-    wakePositions[row * 6 + 4] = y;
-    wakePositions[row * 6 + 5] = 0;
   }
   const wakeGeometry = new THREE.BufferGeometry();
   wakeGeometry.setIndex(wakeIndices);
   wakeGeometry.setAttribute('position', new THREE.BufferAttribute(wakePositions, 3));
   wakeGeometry.setAttribute('uv', new THREE.BufferAttribute(wakeUvs, 2));
+  // Geometry metadata matching the old 11 x 24 m ribbon quad (size probes).
+  wakeGeometry.width = 11;
+  wakeGeometry.height = 24;
   const wake = new THREE.Mesh(wakeGeometry, foamMaterial);
-  wake.rotation.x = -Math.PI / 2;
-  wake.position.set(0, 0.05, -8.4);
+  wake.position.set(0, 0, 0);
   wake.renderOrder = 2;
   wake.frustumCulled = false; // vertices move every frame; skip bounds culling
   group.add(wake);
+
+  // Rebuild the ribbon vertices from the world-space trail. `sternX/sternZ`
+  // is the current stern position in world space, `flowSpeed` the downstream
+  // drift of the water, `visibleLength` how far aft the trail is drawn.
+  function rebuildWake(sternX, sternZ, visibleLength, halfWidth) {
+    const count = trail.length;
+    // Cumulative polyline: P0 = current stern, P1.. = trail samples.
+    const polyX = [sternX];
+    const polyZ = [sternZ];
+    const cum = [0];
+    let prevX = sternX;
+    let prevZ = sternZ;
+    for (let i = 0; i < count; i += 1) {
+      const point = trail[i];
+      const step = Math.hypot(point.x - prevX, point.z - prevZ);
+      cum.push(cum[i] + step);
+      polyX.push(point.x);
+      polyZ.push(point.z);
+      prevX = point.x;
+      prevZ = point.z;
+    }
+    const total = cum[cum.length - 1];
+    // Direction to extrapolate beyond the oldest sample (or straight
+    // downstream when the trail is empty), so the ribbon always reads full
+    // length and streams aft.
+    let dirX = 0;
+    let dirZ = 1;
+    if (count >= 2) {
+      const dx = polyX[count] - polyX[count - 1];
+      const dz = polyZ[count] - polyZ[count - 1];
+      const len = Math.hypot(dx, dz);
+      if (len > 1e-5) { dirX = dx / len; dirZ = dz / len; }
+    } else if (count === 1) {
+      const dx = polyX[1] - polyX[0];
+      const dz = polyZ[1] - polyZ[0];
+      const len = Math.hypot(dx, dz);
+      if (len > 1e-5) { dirX = dx / len; dirZ = dz / len; }
+    }
+    const gx = group.position.x;
+    const gz = group.position.z;
+    let seg = 0;
+    for (let row = 0; row <= WAKE_SEGMENTS; row += 1) {
+      const target = (row / WAKE_SEGMENTS) * visibleLength;
+      let px;
+      let pz;
+      if (count === 0 || target >= total) {
+        const baseIdx = count === 0 ? 0 : count;
+        const over = target - (count === 0 ? 0 : total);
+        px = polyX[baseIdx] + dirX * over;
+        pz = polyZ[baseIdx] + dirZ * over;
+      } else {
+        while (seg < count && cum[seg + 1] < target) seg += 1;
+        const span = cum[seg + 1] - cum[seg];
+        const frac = span > 1e-6 ? (target - cum[seg]) / span : 0;
+        px = polyX[seg] + (polyX[seg + 1] - polyX[seg]) * frac;
+        pz = polyZ[seg] + (polyZ[seg + 1] - polyZ[seg]) * frac;
+      }
+      // Group-local = world minus the (unrotated) group anchor.
+      const lx = px - gx;
+      const lz = pz - gz;
+      wakePositions[row * 6] = lx - halfWidth;
+      wakePositions[row * 6 + 1] = 0.05;
+      wakePositions[row * 6 + 2] = lz;
+      wakePositions[row * 6 + 3] = lx + halfWidth;
+      wakePositions[row * 6 + 4] = 0.05;
+      wakePositions[row * 6 + 5] = lz;
+    }
+    wakeGeometry.attributes.position.needsUpdate = true;
+  }
 
   // Bow foam collar: a tight, high-contrast splash patch that flares with speed.
   const bowFoamMaterial = new THREE.ShaderMaterial({
@@ -407,6 +514,7 @@ export function createShip(THREE, options = {}) {
     depthTest: false,
     uniforms: {
       uTime: { value: 0 },
+      uStrength: { value: 0.4 },
       uFoamColor: { value: new THREE.Color(0xf4fbff) }
     },
     vertexShader: /* glsl */ `
@@ -418,6 +526,7 @@ export function createShip(THREE, options = {}) {
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
+      uniform float uStrength;
       uniform vec3 uFoamColor;
       varying vec2 vUv;
 
@@ -449,19 +558,92 @@ export function createShip(THREE, options = {}) {
                    * smoothstep(0.05, 0.3, radius);
 
         float churn = valueNoise(vUv * 14.0 + vec2(-uTime * 2.0, uTime * 1.1));
-        float alpha = ring * smoothstep(0.35, 0.6, churn);
-        gl_FragColor = vec4(uFoamColor, alpha);
+        float alpha = ring * smoothstep(0.35, 0.6, churn) * uStrength;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(uFoamColor, clamp(alpha, 0.0, 1.0));
       }
     `
   });
   const bowFoamGeometry = new THREE.PlaneGeometry(2.4, 2.0, 1, 1);
   const bowFoam = new THREE.Mesh(bowFoamGeometry, bowFoamMaterial);
   bowFoam.rotation.x = -Math.PI / 2;
-  bowFoam.position.set(0, 0.055, 2.9);
   bowFoam.renderOrder = 2;
   group.add(bowFoam);
 
-  // Expanding stern rings for a chunky cartoon wake pulse.
+  // Bow spray: a wider V-shaped bow wave that only shows up at speed, so
+  // pressing Up carves two white arms off the bow that idle throttle lacks.
+  // Built in world-aligned XZ under the unrotated group; `uStrength` scales
+  // the whole effect with throttle.
+  const bowSprayMaterial = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uStrength: { value: 0 },
+      uFoamColor: { value: new THREE.Color(0xf4fbff) }
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uStrength;
+      uniform vec3 uFoamColor;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float valueNoise(vec2 p) {
+        vec2 cell = floor(p);
+        vec2 frac = fract(p);
+        vec2 smoothFrac = frac * frac * (3.0 - 2.0 * frac);
+        float a = hash21(cell);
+        float b = hash21(cell + vec2(1.0, 0.0));
+        float c = hash21(cell + vec2(0.0, 1.0));
+        float d = hash21(cell + vec2(1.0, 1.0));
+        return mix(mix(a, b, smoothFrac.x), mix(c, d, smoothFrac.x), smoothFrac.y);
+      }
+
+      void main() {
+        // Plane is 12 x 12 centred on the bow; rotation.x = -90deg maps
+        // uv.y = 0.5 to the bow apex and t > 0 aft along the hull.
+        float u = (vUv.x - 0.5) * 12.0;
+        float t = (0.5 - vUv.y) * 12.0;
+        if (t < 0.0) discard;
+        float w = clamp(t / 6.0, 0.0, 1.0);
+        // Two arms opening outward from the bow apex into a V.
+        float spread = 0.5 + w * 4.40;
+        float halfW = 0.42 + w * 0.30;
+        float dist = min(abs(u - spread), abs(u + spread));
+        float arm = smoothstep(halfW, halfW * 0.40, dist);
+        float fleck = valueNoise(vec2(u * 1.7 + uTime * 1.6, t * 2.4 - uTime * 6.0));
+        float churn = smoothstep(0.30, 0.62, fleck);
+        float fade = (1.0 - w) * smoothstep(0.0, 0.5, t);
+        float alpha = arm * (0.5 + 0.5 * churn) * fade * uStrength;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(uFoamColor, clamp(alpha, 0.0, 1.0));
+      }
+    `
+  });
+  const bowSprayGeometry = new THREE.PlaneGeometry(12, 12, 1, 1);
+  const bowSpray = new THREE.Mesh(bowSprayGeometry, bowSprayMaterial);
+  bowSpray.rotation.x = -Math.PI / 2;
+  bowSpray.renderOrder = 2;
+  bowSpray.visible = false;
+  group.add(bowSpray);
+
+  // Expanding stern rings for a chunky cartoon wake pulse. World-space on
+  // the water: each ring remembers where it was spawned and drifts downstream
+  // with the current instead of riding the steering rotation.
   const ringGeometry = new THREE.RingGeometry(0.55, 0.85, 24);
   const rings = [];
   const ringCount = 5;
@@ -475,11 +657,10 @@ export function createShip(THREE, options = {}) {
     });
     const ring = new THREE.Mesh(ringGeometry, ringMaterial);
     ring.rotation.x = -Math.PI / 2;
-    ring.position.set(0, 0.04, -3.1);
     ring.renderOrder = 2;
     ring.visible = false;
     group.add(ring);
-    rings.push({ mesh: ring, material: ringMaterial, age: -1 });
+    rings.push({ mesh: ring, material: ringMaterial, age: -1, worldX: 0, worldZ: 0 });
   }
 
   // --- Stage 1 response state ------------------------------------------------
@@ -489,6 +670,9 @@ export function createShip(THREE, options = {}) {
   let lastTime = 0;
 
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+  // Prime the ribbon once so frame one already carries a straight trail.
+  rebuildWake(lastSternX, lastSternZ, WAKE_LENGTH_CRUISE, WAKE_HALF_WIDTH * 0.82);
 
   return {
     group,
@@ -513,81 +697,85 @@ export function createShip(THREE, options = {}) {
       smoothTurn += (turn - smoothTurn) * 0.1;
 
       const motion = Math.abs(smoothSpeed);
+      const delta = Math.min(0.1, Math.max(0, t - lastTime));
+      lastTime = t;
 
-      // Bobbing, exaggerated slightly with speed.
+      // Bobbing, exaggerated slightly with speed. The bob lives on the
+      // steering group so the water-surface effects under `group` stay at
+      // waterline height.
       const bob = Math.sin(t * 2.2) * (0.05 + motion * 0.05);
-      group.position.y = basePosition.y + bob;
+      steering.position.y = bob;
 
       // Steering response: bank into the turn, yaw, and lift the bow.
       // The vessel rides a half-turn base (bow up-screen), so the turn
       // contributions are negated to keep the lean direction correct.
+      // Applied to `steering`, NOT `group`: the wake/foam/rings parented to
+      // the unrotated group stay world-aligned on the water.
       const heel = smoothTurn * (0.16 + motion * 0.22);
       const yaw = (options.rotationY ?? Math.PI) - smoothTurn * (0.12 + motion * 0.3);
       const pitch = smoothSpeed * 0.05 + Math.sin(t * 1.7) * 0.015;
-      group.rotation.z = heel;
-      group.rotation.y = yaw;
-      group.rotation.x = pitch;
+      steering.rotation.z = heel;
+      steering.rotation.y = yaw;
+      steering.rotation.x = pitch;
 
-      // Pennant flutter, stronger with speed.
-      const flagWave = Math.sin(t * (6 + motion * 6)) * (0.1 + motion * 0.16);
-      flag.rotation.y = flagWave;
+      // Pennant streams with throttle: uWind = smoothed speed (0..1).
+      flagMaterial.uniforms.uTime.value = t;
+      flagMaterial.uniforms.uWind.value = motion;
 
-      // Wake trail: longer and more opaque at speed.
+      // --- World-space stern wake ------------------------------------------
+      // The stern hull point rotated by the steering yaw gives the stern's
+      // world anchor; the trail is a ring buffer of these anchors, with old
+      // samples advected downstream at the flow speed (the course scrolls
+      // past a stationary ship, so the water is what moves).
+      const sternX = group.position.x + Math.sin(yaw) * STERN_LOCAL_Z;
+      const sternZ = group.position.z + Math.cos(yaw) * STERN_LOCAL_Z;
+      // Teleport guard (run restart snaps group.position.x back to 0):
+      // drop the stale trail instead of stretching it across the channel.
+      if (Math.hypot(sternX - lastSternX, sternZ - lastSternZ) > 8) {
+        trail.length = 0;
+        trailResidual = 0;
+      }
+      lastSternX = sternX;
+      lastSternZ = sternZ;
+
+      const flowSpeed = WAKE_FLOW_SPEED * (0.5 + 0.5 * motion);
+      for (let i = 0; i < trail.length; i += 1) {
+        trail[i].z += flowSpeed * delta;
+      }
+      trailResidual += flowSpeed * delta;
+      while (trailResidual >= WAKE_POINT_SPACING) {
+        trailResidual -= WAKE_POINT_SPACING;
+        trail.unshift({ x: sternX, z: sternZ });
+        if (trail.length > WAKE_POINT_COUNT) trail.pop();
+      }
+
+      // Speed-sensation scaling (playtest note 5): holding Up lengthens the
+      // trail by ~2.4x, widens it ~1.5x and raises its opacity from 0.5 to 1.
+      const visibleLength = WAKE_LENGTH_CRUISE
+        + motion * (WAKE_LENGTH_FULL - WAKE_LENGTH_CRUISE);
+      const halfWidth = WAKE_HALF_WIDTH * (0.82 + motion * 0.4);
       foamMaterial.uniforms.uTime.value = t;
+      foamMaterial.uniforms.uOpacity.value = clamp(0.5 + motion * 0.5, 0, 1);
+      rebuildWake(sternX, sternZ, visibleLength, halfWidth);
+
+      // Bow foam collar and bow spray follow the yawed bow point on the
+      // water plane (world-aligned, so they never tilt with the hull).
+      const bowX = group.position.x + Math.sin(yaw) * BOW_LOCAL_Z;
+      const bowZ = group.position.z + Math.cos(yaw) * BOW_LOCAL_Z;
       bowFoamMaterial.uniforms.uTime.value = t;
-      bowFoam.scale.setScalar(0.75 + motion * 0.8);
+      bowFoamMaterial.uniforms.uStrength.value = 0.4 + motion * 0.6;
+      bowFoam.position.set(bowX - group.position.x, 0.055, bowZ - group.position.z);
+      bowFoam.scale.setScalar(0.7 + motion * 1.25);
 
-      // Stern rings spawn periodically and drift aft while expanding.
-      const delta = Math.min(0.1, Math.max(0, t - lastTime));
-      lastTime = t;
+      const sprayStrength = clamp((motion - 0.45) / 0.55, 0, 1);
+      bowSpray.visible = sprayStrength > 0.02;
+      bowSprayMaterial.uniforms.uTime.value = t;
+      bowSprayMaterial.uniforms.uStrength.value = sprayStrength * 0.9;
+      bowSpray.position.set(bowX - group.position.x, 0.06, bowZ - group.position.z);
+      bowSpray.scale.setScalar(0.55 + motion * 0.95);
 
-      // --- Position-history ribbon (issue #5) -----------------------------
-      // Sample the stern's lateral position into the history buffer every
-      // 0.095 s (newest entry first, like the reference
-      // `o.unshift(o.pop()); o[0].set(l, c, 0)`). The trail strip is then
-      // rebuilt from the history: the stern row stays anchored at the hull
-      // while each further row eases toward progressively older samples,
-      // so the ribbon hangs in the water the stern previously crossed —
-      // it bends through steering and straightens out when the turn is
-      // released.
-      wakeHistoryAccumulator += delta;
-      if (wakeHistoryAccumulator >= WAKE_HISTORY_INTERVAL) {
-        wakeHistoryAccumulator -= WAKE_HISTORY_INTERVAL;
-        wakeHistory.unshift(wakeHistory.pop());
-        wakeHistory[0].x = group.position.x;
-      }
-      // World-space length grows with speed like the old quad's scale.z.
-      const wakeLength = WAKE_LENGTH_METERS * (0.9 + motion * 0.5);
-      // Rebuild the segment strip in the mesh's local frame. The mesh is a
-      // child of the ship group, so local x is the group's steering frame:
-      // a row's offset is the lateral gap between the current stern and
-      // the history sample it eases toward, scaled by how far down the
-      // trail the row sits (the stern row stays pinned at 0).
-      for (let row = 0; row <= WAKE_SEGMENTS; row += 1) {
-        const frac = row / WAKE_SEGMENTS; // 0 at the stern row (hull end), 1 at the far end
-        // Ease across the history buffer: older samples sit further down.
-        const histPos = frac * (wakeHistory.length - 1);
-        const histIdx = Math.min(wakeHistory.length - 2, Math.floor(histPos));
-        const histFrac = histPos - histIdx;
-        const sampleX = wakeHistory[histIdx].x
-          + (wakeHistory[histIdx + 1].x - wakeHistory[histIdx].x) * histFrac;
-        // Lateral offset of this row: history lag, fading in from the
-        // anchored stern end, clamped so the ribbon stays over the water.
-        const localX = clamp((sampleX - group.position.x) * 1.6 * frac, -4.5, 4.5);
-        // Along-trail extent: the stern row (row 0) sits at local -y (the
-        // hull anchor, group z -3.2) and the far end streams to local +y;
-        // rotation.x = -90deg maps local +y to world -z (down-frame aft).
-        const y = (frac - 0.5) * wakeLength;
-        wakePositions[row * 6] = localX - 5.5;
-        wakePositions[row * 6 + 1] = y;
-        wakePositions[row * 6 + 3] = localX + 5.5;
-        wakePositions[row * 6 + 4] = y;
-      }
-      wakeGeometry.attributes.position.needsUpdate = true;
-      // Centre the strip so its stern row (local +wakeLength/2) sits at
-      // the old quad's stern anchor (group z -3.2) and the far end streams
-      // down-frame; rotation.x = -90deg maps local +y to world -z.
-      wake.position.set(0, 0.05, -3.2 - wakeLength / 2);
+      // Stern rings spawn at the stern in WORLD space and drift downstream
+      // with the current while expanding.
       wakeSpawnAccumulator += delta * (0.4 + motion * 2.4);
       if (wakeSpawnAccumulator >= 1) {
         wakeSpawnAccumulator = 0;
@@ -595,6 +783,8 @@ export function createShip(THREE, options = {}) {
         if (free) {
           free.age = 0;
           free.mesh.visible = true;
+          free.worldX = sternX;
+          free.worldZ = sternZ;
         }
       }
       for (const ring of rings) {
@@ -607,11 +797,16 @@ export function createShip(THREE, options = {}) {
           ring.material.opacity = 0;
           continue;
         }
+        ring.worldZ += flowSpeed * delta;
         const progress = ring.age / life;
-        const scale = 0.6 + progress * (1.4 + motion * 1.6);
+        const scale = 0.6 + progress * (1.2 + motion * 2.6);
         ring.mesh.scale.set(scale, scale, 1);
-        ring.mesh.position.z = -3.1 - progress * 2.2;
-        ring.material.opacity = (1 - progress) * (0.4 + motion * 0.45);
+        ring.mesh.position.set(
+          ring.worldX - group.position.x,
+          0.04,
+          ring.worldZ - group.position.z
+        );
+        ring.material.opacity = (1 - progress) * (0.35 + motion * 0.55);
       }
     },
     dispose() {
@@ -631,6 +826,7 @@ export function createShip(THREE, options = {}) {
       postGeometry.dispose();
       wakeGeometry.dispose();
       bowFoamGeometry.dispose();
+      bowSprayGeometry.dispose();
       ringGeometry.dispose();
       hullMaterial.dispose();
       deckMaterial.dispose();
@@ -644,6 +840,7 @@ export function createShip(THREE, options = {}) {
       outlineMaterial.dispose();
       foamMaterial.dispose();
       bowFoamMaterial.dispose();
+      bowSprayMaterial.dispose();
       for (const ring of rings) {
         ring.material.dispose();
       }

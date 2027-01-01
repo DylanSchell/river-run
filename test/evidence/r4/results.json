@@ -1,0 +1,1051 @@
+{
+  "generatedBy": "test/r4-evidence.run.js",
+  "head": "4dcf16c",
+  "branch": "overhaul/r4/qa",
+  "captures": {
+    "ran": true,
+    "port": 8127,
+    "serverUp": true,
+    "viewports": [
+      "1280x800",
+      "680x380"
+    ],
+    "pages": [
+      "start",
+      "running",
+      "gate",
+      "wake",
+      "late",
+      "water",
+      "speed-up",
+      "speed-coast",
+      "gameover",
+      "splash-return"
+    ],
+    "total": 20,
+    "failed": 0,
+    "allOk": true,
+    "captures": [
+      {
+        "page": "start.html",
+        "shot": "splash-1280x800.png",
+        "path": "test/evidence/r4/captures/splash-1280x800.png",
+        "width": 1280,
+        "height": 800,
+        "exit": 0,
+        "bytes": 450406,
+        "ok": true
+      },
+      {
+        "page": "start.html",
+        "shot": "splash-680x380.png",
+        "path": "test/evidence/r4/captures/splash-680x380.png",
+        "width": 680,
+        "height": 380,
+        "exit": 0,
+        "bytes": 126471,
+        "ok": true
+      },
+      {
+        "page": "running.html",
+        "shot": "running-1280x800.png",
+        "path": "test/evidence/r4/captures/running-1280x800.png",
+        "width": 1280,
+        "height": 800,
+        "exit": 0,
+        "bytes": 563148,
+        "ok": true
+      },
+      {
+        "page": "running.html",
+        "shot": "running-680x380.png",
+        "path": "test/evidence/r4/captures/running-680x380.png",
+        "width": 680,
+        "height": 380,
+        "exit": 0,
+        "bytes": 203315,
+        "ok": true
+      },
+      {
+        "page": "gate.html",
+        "shot": "gate-1280x800.png",
+        "path": "test/evidence/r4/captures/gate-1280x800.png",
+        "width": 1280,
+        "height": 800,
+        "exit": 0,
+        "bytes": 545433,
+        "ok": true
+      },
+      {
+        "page": "gate.html",
+        "shot": "gate-680x380.png",
+        "path": "test/evidence/r4/captures/gate-680x380.png",
+        "width": 680,
+        "height": 380,
+        "exit": 0,
+        "bytes": 199594,
+        "ok": true
+      },
+      {
+        "page": "wake.html",
+        "shot": "wake-1280x800.png",
+        "path": "test/evidence/r4/captures/wake-1280x800.png",
+        "width": 1280,
+        "height": 800,
+        "exit": 0,
+        "bytes": 560583,
+        "ok": true
+      },
+      {
+        "page": "wake.html",
+        "shot": "wake-680x380.png",
+        "path": "test/evidence/r4/captures/wake-680x380.png",
+        "width": 680,
+        "height": 380,
+        "exit": 0,
+        "bytes": 203656,
+        "ok": true
+      },
+      {
+        "page": "late.html",
+        "shot": "late-1280x800.png",
+        "path": "test/evidence/r4/captures/late-1280x800.png",
+        "width": 1280,
+        "height": 800,
+        "exit": 0,
+        "bytes": 560706,
+        "ok": true
+      },
+      {
+        "page": "late.html",
+        "shot": "late-680x380.png",
+        "path": "test/evidence/r4/captures/late-680x380.png",
+        "width": 680,
+        "height": 380,
+        "exit": 0,
+        "bytes": 204795,
+        "ok": true
+      },
+      {
+        "page": "water.html",
+        "shot": "water-1280x800.png",
+        "path": "test/evidence/r4/captures/water-1280x800.png",
+        "width": 1280,
+        "height": 800,
+        "exit": 0,
+        "bytes": 547598,
+        "ok": true
+      },
+      {
+        "page": "water.html",
+        "shot": "water-680x380.png",
+        "path": "test/evidence/r4/captures/water-680x380.png",
+        "width": 680,
+        "height": 380,
+        "exit": 0,
+        "bytes": 197881,
+        "ok": true
+      },
+      {
+        "page": "speed-up.html",
+        "shot": "speed-up-1280x800.png",
+        "path": "test/evidence/r4/captures/speed-up-1280x800.png",
+        "width": 1280,
+        "height": 800,
+        "exit": 0,
+        "bytes": 557543,
+        "ok": true
+      },
+      {
+        "page": "speed-up.html",
+        "shot": "speed-up-680x380.png",
+        "path": "test/evidence/r4/captures/speed-up-680x380.png",
+        "width": 680,
+        "height": 380,
+        "exit": 0,
+        "bytes": 200073,
+        "ok": true
+      },
+      {
+        "page": "speed-coast.html",
+        "shot": "speed-coast-1280x800.png",
+        "path": "test/evidence/r4/captures/speed-coast-1280x800.png",
+        "width": 1280,
+        "height": 800,
+        "exit": 0,
+        "bytes": 549400,
+        "ok": true
+      },
+      {
+        "page": "speed-coast.html",
+        "shot": "speed-coast-680x380.png",
+        "path": "test/evidence/r4/captures/speed-coast-680x380.png",
+        "width": 680,
+        "height": 380,
+        "exit": 0,
+        "bytes": 199454,
+        "ok": true
+      },
+      {
+        "page": "gameover.html",
+        "shot": "gameover-1280x800.png",
+        "path": "test/evidence/r4/captures/gameover-1280x800.png",
+        "width": 1280,
+        "height": 800,
+        "exit": 0,
+        "bytes": 489110,
+        "ok": true
+      },
+      {
+        "page": "gameover.html",
+        "shot": "gameover-680x380.png",
+        "path": "test/evidence/r4/captures/gameover-680x380.png",
+        "width": 680,
+        "height": 380,
+        "exit": 0,
+        "bytes": 130580,
+        "ok": true
+      },
+      {
+        "page": "splash-return.html",
+        "shot": "splash-return-1280x800.png",
+        "path": "test/evidence/r4/captures/splash-return-1280x800.png",
+        "width": 1280,
+        "height": 800,
+        "exit": 0,
+        "bytes": 439287,
+        "ok": true
+      },
+      {
+        "page": "splash-return.html",
+        "shot": "splash-return-680x380.png",
+        "path": "test/evidence/r4/captures/splash-return-680x380.png",
+        "width": 680,
+        "height": 380,
+        "exit": 0,
+        "bytes": 123399,
+        "ok": true
+      }
+    ]
+  },
+  "issues": [
+    {
+      "issue": 1,
+      "title": "gate buoys: red-left / green-right pairs at every obstacle group",
+      "checks": [
+        {
+          "name": "course plan carries obstacle groups to inspect",
+          "ok": true,
+          "detail": {
+            "groups": 56
+          }
+        },
+        {
+          "name": "every obstacle group carries a buoy on BOTH sides of its gap (not a boulder)",
+          "ok": true,
+          "detail": {
+            "groups": 56,
+            "missingSides": 0,
+            "sample": []
+          }
+        },
+        {
+          "name": "every left (port) buoy is red and every right (starboard) buoy is green",
+          "ok": true,
+          "detail": {
+            "groups": 56,
+            "wrong": 0,
+            "sample": []
+          }
+        },
+        {
+          "name": "first gate reads red-left / green-right",
+          "ok": true,
+          "detail": {
+            "firstGate": {
+              "distance": 280,
+              "gapCentre": -0.2,
+              "gapWidth": 8.22,
+              "left": [
+                {
+                  "family": "red",
+                  "kind": "log"
+                }
+              ],
+              "right": [
+                {
+                  "family": "green",
+                  "kind": "log"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "checkpoint gates keep red-left / green-right buoy pairs",
+          "ok": true,
+          "detail": {
+            "gates": 5,
+            "bad": []
+          }
+        },
+        {
+          "name": "red-left / green-right pairing holds across 5 seeds",
+          "ok": true,
+          "detail": {
+            "seedsChecked": 5,
+            "failures": []
+          }
+        },
+        {
+          "name": "rendered gate frames: test/evidence/r4/captures/gate-*.png (frame gate)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": true,
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "issue": 2,
+      "title": "game over keeps initials entry, then returns to the start splash (not a running game)",
+      "checks": [
+        {
+          "name": "boot shows the start splash and no run",
+          "ok": true,
+          "detail": {
+            "state": "boot",
+            "startOverlayHidden": false,
+            "gameOverPanelHidden": true,
+            "distance": 0
+          }
+        },
+        {
+          "name": "start press begins the run and dismisses the splash",
+          "ok": true,
+          "detail": {
+            "state": "running",
+            "startOverlayHidden": true,
+            "gameOverPanelHidden": true
+          }
+        },
+        {
+          "name": "game over opens the initials panel (splash stays hidden)",
+          "ok": true,
+          "detail": {
+            "state": "gameOver",
+            "gameOverPanelHidden": false,
+            "startOverlayHidden": true,
+            "finalScore": "Score: 420"
+          }
+        },
+        {
+          "name": "submitting initials records exactly one normalized entry",
+          "ok": true,
+          "detail": {
+            "table": [
+              {
+                "rank": 1,
+                "name": "ABC",
+                "score": 420
+              }
+            ]
+          }
+        },
+        {
+          "name": "submitting initials returns to the start splash and STOPS the run",
+          "ok": true,
+          "detail": {
+            "state": "gameOver",
+            "gameOverPanelHidden": true,
+            "startOverlayHidden": false,
+            "distanceAtSplash": 2.400000000000001,
+            "distanceAfterSteps": 2.400000000000001
+          }
+        },
+        {
+          "name": "start press at the returned splash begins a clean run",
+          "ok": true,
+          "detail": {
+            "state": "running",
+            "startOverlayHidden": true,
+            "distance": 0,
+            "score": 0,
+            "level": 1,
+            "courseZ": 0
+          }
+        },
+        {
+          "name": "the next run advances again",
+          "ok": true,
+          "detail": {
+            "distance": 0.08,
+            "state": "running"
+          }
+        },
+        {
+          "name": "no duplicate score entry is created by the splash round-trip",
+          "ok": true,
+          "detail": {
+            "entries": 1
+          }
+        },
+        {
+          "name": "Enter at the game-over panel records a default entry and lands on the splash",
+          "ok": true,
+          "detail": {
+            "state": "gameOver",
+            "gameOverPanelHidden": true,
+            "startOverlayHidden": false,
+            "entries": 2
+          }
+        },
+        {
+          "name": "Enter at the returned splash begins the next run",
+          "ok": true,
+          "detail": {
+            "state": "running",
+            "startOverlayHidden": true
+          }
+        },
+        {
+          "name": "index.html ships #start-overlay and #start-button (the selectors app.js binds)",
+          "ok": true,
+          "detail": {
+            "hasOverlay": true,
+            "hasButton": true
+          }
+        },
+        {
+          "name": "app.js binds #start-overlay / #start-button and accepts GameOver on starting a run",
+          "ok": true,
+          "detail": {
+            "overlaySelector": true,
+            "buttonSelector": true,
+            "acceptsGameOver": true
+          }
+        },
+        {
+          "name": "rendered splash frames: test/evidence/r4/captures/splash-*.png (frame gate)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": true,
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "issue": 3,
+      "title": "wake ribbon lives in world space: turning bends the trail without rotating it",
+      "checks": [
+        {
+          "name": "wake ribbon mesh located",
+          "ok": true,
+          "informational": true,
+          "detail": {
+            "geometryKind": "buffer",
+            "attributes": [
+              "position",
+              "uv"
+            ]
+          }
+        },
+        {
+          "name": "steering never rotates the wake ribbon or any of its ancestors (world-aligned XZ)",
+          "ok": true,
+          "detail": {
+            "restRotations": [
+              {
+                "name": "wake",
+                "x": 0,
+                "y": 0,
+                "z": 0
+              },
+              {
+                "name": "stage1-launch",
+                "x": 0,
+                "y": 0,
+                "z": 0
+              }
+            ],
+            "changed": [],
+            "shipAnchorRotation": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        },
+        {
+          "name": "every ribbon row spans world X at constant world Z (never rotated with the hull)",
+          "ok": true,
+          "detail": {
+            "rows": 17,
+            "misaligned": 0,
+            "sample": []
+          }
+        },
+        {
+          "name": "ribbon rows run downstream in world z (stern row first)",
+          "ok": true,
+          "detail": {
+            "firstRowZ": -0.38,
+            "lastRowZ": 25.2
+          }
+        },
+        {
+          "name": "turning bends the trail in world space (far end lags the stern lane)",
+          "ok": true,
+          "detail": {
+            "nearX": 11.51,
+            "farX": 10.47,
+            "lag": 1.04,
+            "shipX": 9
+          }
+        },
+        {
+          "name": "stern row stays anchored to the ship in world space",
+          "ok": true,
+          "detail": {
+            "sternRowX": 11.51,
+            "shipX": 9
+          }
+        },
+        {
+          "name": "wake lengthens with throttle (speed cue: Up vs coasting reads)",
+          "ok": true,
+          "detail": {
+            "cruiseLength": 23.961849212646484,
+            "fullLength": 33.92369842529297
+          }
+        },
+        {
+          "name": "rendered wake frames: test/evidence/r4/captures/wake-*.png (frame gate)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": true,
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "issue": 4,
+      "title": "speed ramp is live (no 9.8 m/s cap) and lateral steering scales with forward speed",
+      "checks": [
+        {
+          "name": "speed samples collected across the ramp (Up held, clean course)",
+          "ok": true,
+          "detail": {
+            "ramp": [
+              {
+                "distance": 100,
+                "speed": 9.6
+              },
+              {
+                "distance": 500,
+                "speed": 10.56
+              },
+              {
+                "distance": 1000,
+                "speed": 12.78
+              },
+              {
+                "distance": 1500,
+                "speed": 15.46
+              },
+              {
+                "distance": 2000,
+                "speed": 18.71
+              },
+              {
+                "distance": 2500,
+                "speed": 20.58
+              },
+              {
+                "distance": 3000,
+                "speed": 20.58
+              }
+            ]
+          }
+        },
+        {
+          "name": "base current is the round-4 9.6 m/s (full throttle)",
+          "ok": true,
+          "detail": {
+            "baseSpeed": 9.6
+          }
+        },
+        {
+          "name": "ramp is live past 1 km: speed exceeds the old 9.8 m/s cap",
+          "ok": true,
+          "detail": {
+            "speedAt1000": 12.78
+          }
+        },
+        {
+          "name": "speed keeps growing to 2 km+ (uncapped: > 16 m/s at 2 km)",
+          "ok": true,
+          "detail": {
+            "speedAt2000": 18.71
+          }
+        },
+        {
+          "name": "ramp increases with distance (500 -> 1000 -> 1500 -> 2000 -> 2500 m)",
+          "ok": true,
+          "detail": {
+            "ramp": [
+              {
+                "distance": 100,
+                "speed": 9.6
+              },
+              {
+                "distance": 500,
+                "speed": 10.56
+              },
+              {
+                "distance": 1000,
+                "speed": 12.78
+              },
+              {
+                "distance": 1500,
+                "speed": 15.46
+              },
+              {
+                "distance": 2000,
+                "speed": 18.71
+              },
+              {
+                "distance": 2500,
+                "speed": 20.58
+              },
+              {
+                "distance": 3000,
+                "speed": 20.58
+              }
+            ]
+          }
+        },
+        {
+          "name": "ramp stays in a playable band (<= 22 m/s at 3 km)",
+          "ok": true,
+          "detail": {
+            "speedAt3000": 20.58
+          }
+        },
+        {
+          "name": "Up vs coasting throttle contrast is ~2x at the start and deep in the run",
+          "ok": true,
+          "detail": {
+            "at300": {
+              "up": 10.56,
+              "coast": 5.28,
+              "ratio": 2
+            },
+            "at1500": {
+              "up": 15.46,
+              "coast": 7.73,
+              "ratio": 2
+            }
+          }
+        },
+        {
+          "name": "lateral velocity is ~0.9 x forward speed at the base current",
+          "ok": true,
+          "detail": {
+            "atDistance": 20,
+            "lateralSpeed": 8.64,
+            "forwardSpeed": 9.6,
+            "ratio": 0.9
+          }
+        },
+        {
+          "name": "lateral velocity is ~0.9 x forward speed at 2 km (steering-per-metre ratio held)",
+          "ok": true,
+          "detail": {
+            "atDistance": 2000,
+            "lateralSpeed": 17.14,
+            "forwardSpeed": 19.04,
+            "ratio": 0.9
+          }
+        },
+        {
+          "name": "lateral speed scales with speed (deep-run steering is > 1.5x the base 7 m/s-class authority)",
+          "ok": true,
+          "detail": {
+            "baseLateralSpeed": 8.64,
+            "deepLateralSpeed": 17.14,
+            "scale": 1.984
+          }
+        },
+        {
+          "name": "the old fixed 7 m/s lateral authority is gone",
+          "ok": true,
+          "detail": {
+            "deepLateralSpeed": 17.14
+          }
+        },
+        {
+          "name": "speed cue reads from the HUD/status: data-speed + data-boost flip with Up, status carries m/s",
+          "ok": true,
+          "detail": {
+            "coast": {
+              "speed": 4.8,
+              "boost": "false",
+              "status": "Level 1 \u2014 47 m \u00b7 4.8 m/s"
+            },
+            "up": {
+              "speed": 9.6,
+              "boost": "true",
+              "status": "Level 1 \u2014 67 m \u00b7 9.6 m/s"
+            }
+          }
+        },
+        {
+          "name": "src/app.js no longer clamps the ramp with the 1.4x lateral-speed safety cap",
+          "ok": true,
+          "detail": {
+            "safetyCapMention": false,
+            "fixedLateralConstant": false
+          }
+        }
+      ],
+      "pass": true,
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "issue": 5,
+      "title": "water surface: flow streaks, crests, sparkles, bank foam; no milky wash",
+      "checks": [
+        {
+          "name": "water fragment shader located",
+          "ok": true,
+          "detail": {
+            "characters": 8579,
+            "shaderConst": "RIVER_FRAGMENT_SHADER",
+            "candidates": [
+              "RIVER_FRAGMENT_SHADER",
+              "FOAM_FRAGMENT_SHADER"
+            ]
+          }
+        },
+        {
+          "name": "no milky near-white body wash: near-white mixes only feed foam / sparkle",
+          "ok": true,
+          "detail": {
+            "offenders": []
+          }
+        },
+        {
+          "name": "the old two-layer white streak wash is gone",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "depth basin: body colour varies from deep channel to shallow banks",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "flow streaks: lit ridges AND dark troughs (real contrast, follows the flow)",
+          "ok": true,
+          "detail": {
+            "ridge": true,
+            "trough": true
+          }
+        },
+        {
+          "name": "travelling crests: a wind/wave phase driven by the flow and time",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "sparkle glints: sparse points with a twinkle clock",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "irregular bank foam: lacy fringe / streamers / whitecaps at the banks",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "createWater builds and updates headlessly (r4 THREE stub)",
+          "ok": true,
+          "detail": {
+            "uniforms": null
+          }
+        },
+        {
+          "name": "rendered water frames: test/evidence/r4/captures/water-*.png (frame gate)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": true,
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "issue": 6,
+      "title": "bot contract: a 60 fps gap-follower completes the full 3500 m course",
+      "checks": [
+        {
+          "name": "60 fps gap-follower completes the full 3500 m course",
+          "ok": true,
+          "detail": {
+            "dt": 60,
+            "started": true,
+            "steps": 27108,
+            "seconds": 451.8,
+            "distance": 3500.2,
+            "courseLength": 3500,
+            "state": "gameOver",
+            "courseCompleted": true,
+            "completed": true,
+            "endedBy": "course-complete",
+            "topSpeed": 10.29,
+            "finalLateralStep": 0.154
+          }
+        },
+        {
+          "name": "the bot runs the generated 3500 m course plan (evidence)",
+          "ok": true,
+          "informational": true,
+          "detail": {
+            "groups": 96,
+            "lengthMeters": 3500
+          }
+        },
+        {
+          "name": "60 fps gap-follower at full throttle (Up held) also completes 3500 m",
+          "ok": true,
+          "informational": true,
+          "detail": {
+            "dt": 60,
+            "started": true,
+            "steps": 13565,
+            "seconds": 226.1,
+            "distance": 3500.3,
+            "courseLength": 3500,
+            "state": "gameOver",
+            "courseCompleted": true,
+            "completed": true,
+            "endedBy": "course-complete",
+            "topSpeed": 20.58,
+            "finalLateralStep": 0.309
+          }
+        },
+        {
+          "name": "60 fps gap-follower on seeds 2 and 3 (evidence)",
+          "ok": true,
+          "informational": true,
+          "detail": [
+            {
+              "seed": 2,
+              "dt": 60,
+              "started": true,
+              "steps": 27108,
+              "seconds": 451.8,
+              "distance": 3500.2,
+              "courseLength": 3500,
+              "state": "gameOver",
+              "courseCompleted": true,
+              "completed": true,
+              "endedBy": "course-complete",
+              "topSpeed": 10.29,
+              "finalLateralStep": 0.154
+            },
+            {
+              "seed": 3,
+              "dt": 60,
+              "started": true,
+              "steps": 27108,
+              "seconds": 451.8,
+              "distance": 3500.2,
+              "courseLength": 3500,
+              "state": "gameOver",
+              "courseCompleted": true,
+              "completed": true,
+              "endedBy": "course-complete",
+              "topSpeed": 10.29,
+              "finalLateralStep": 0.154
+            }
+          ]
+        },
+        {
+          "name": "coarse-step bots (20 fps / 10 fps) reported \u2014 not a gate",
+          "ok": true,
+          "informational": true,
+          "detail": [
+            {
+              "fps": 20,
+              "dt": 20,
+              "started": true,
+              "steps": 6801,
+              "seconds": 340.1,
+              "distance": 2351,
+              "courseLength": 3500,
+              "state": "gameOver",
+              "courseCompleted": false,
+              "completed": false,
+              "endedBy": "collision",
+              "topSpeed": 10.29,
+              "finalLateralStep": 0.463
+            },
+            {
+              "fps": 10,
+              "dt": 10,
+              "started": true,
+              "steps": 2973,
+              "seconds": 297.3,
+              "distance": 1920.7,
+              "courseLength": 3500,
+              "state": "gameOver",
+              "courseCompleted": false,
+              "completed": false,
+              "endedBy": "collision",
+              "topSpeed": 9.35,
+              "finalLateralStep": 0.842
+            }
+          ]
+        },
+        {
+          "name": "coarse bots: 20 fps -> 2351 m (collision); 10 fps -> 1920.7 m (collision)",
+          "ok": true,
+          "detail": null,
+          "informational": true
+        }
+      ],
+      "pass": true,
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "issue": 7,
+      "title": "difficulty calibration: density 4.0/100 m at 2 km, gap 3.4, min gap 3.2, hand-off k 0.65",
+      "checks": [
+        {
+          "name": "ramp target at 2 km is the calibrated 4.0 groups per 100 m",
+          "ok": true,
+          "detail": {
+            "targetPer100m": 4,
+            "baseWas": 3
+          }
+        },
+        {
+          "name": "observed 2 km density averages the calibrated 4.0 groups per 100 m (25 seeds)",
+          "ok": true,
+          "detail": {
+            "meanPer100m": 4.1,
+            "defaultSeedPer100m": 3.5,
+            "min": 2.5,
+            "max": 6.5,
+            "baseWas": 3
+          }
+        },
+        {
+          "name": "the ramp is materially harder than the round-3 3.0/100 m at 2 km",
+          "ok": true,
+          "detail": {
+            "meanPer100m": 4.1
+          }
+        },
+        {
+          "name": "gap width at 2 km is the calibrated 3.4 m",
+          "ok": true,
+          "detail": {
+            "meanGap": 3.44,
+            "groups": 7,
+            "baseWas": 4.2
+          }
+        },
+        {
+          "name": "minimum gap floor is 3.2 m and no group goes below it",
+          "ok": true,
+          "detail": {
+            "rampMinGap": 3.2,
+            "measuredMinGap": 3.4,
+            "baseWas": 4
+          }
+        },
+        {
+          "name": "hand-off bound is k = 0.65 x the usable travel (spacing - hull length)",
+          "ok": true,
+          "detail": {
+            "rampBound": 2.73,
+            "expectedBound": 2.73,
+            "usableTravel": 4.2,
+            "k": 0.65
+          }
+        },
+        {
+          "name": "steerable hand-off: every absolute gap-centre shift is <= k x usable travel (0.65 budget)",
+          "ok": true,
+          "detail": {
+            "worstRatio": 0.917,
+            "worstPair": {
+              "distance": 2360,
+              "spacing": 10,
+              "shift": 2.504,
+              "allowed": 2.73
+            },
+            "overBudget": [],
+            "kTarget": 0.65
+          }
+        },
+        {
+          "name": "fairness report clean on the default 2500 m plan",
+          "ok": true,
+          "detail": {
+            "violations": []
+          }
+        }
+      ],
+      "pass": true,
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "issue": 8,
+      "title": "fairness regression: 25 seeds x 2500 m, 0 violations",
+      "checks": [
+        {
+          "name": "25 seeds x 2500 m: zero fairness violations",
+          "ok": true,
+          "detail": {
+            "seeds": 25,
+            "totalViolations": 0,
+            "failingSeeds": []
+          }
+        },
+        {
+          "name": "plan invariants hold across 25 seeds (determinism, empty fair start, gate order)",
+          "ok": true,
+          "detail": {
+            "errors": []
+          }
+        }
+      ],
+      "pass": true,
+      "status": "PASS",
+      "error": null
+    }
+  ],
+  "summary": {
+    "issues": 8,
+    "passed": 8,
+    "failed": 0,
+    "allGreen": true,
+    "capturesOk": true,
+    "gateOk": true
+  },
+  "recapture": "gameover-1280x800.png and gameover-680x380.png re-captured from index.html with the \"Save Score\" label (game-over submit now returns to the start splash); all other captures unchanged from the 2e38bb6 run."
+}

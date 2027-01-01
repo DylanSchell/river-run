@@ -14,6 +14,9 @@
  *  - The finished score is persisted exactly once per run: either through the
  *    arcade initials form or, when the run restarts without saving initials,
  *    under a default RUNNER name. No duplicate entries are possible.
+ *  - Game over keeps the initials entry. Submitting it records the score and
+ *    returns to the start splash; the Start press (or Enter/Space at the
+ *    splash) begins the next run with a clean run state.
  *
  * `start` accepts injected dependencies so the same composition seam can be
  * exercised headlessly without WebGL, WebAudio, or DOM implementations.
@@ -34,20 +37,32 @@ const LEVEL_DISTANCE_METERS = 250;
 /** The committed level voice set covers levels 1-9. */
 const MAX_LEVEL = 9;
 const BASE_SPEED_METERS_PER_SECOND = 8;
-const LATERAL_SPEED_METERS_PER_SECOND = 7;
 
-// Issue #1: downstream speed ramp. The base current runs 20% faster
-// (8 -> 9.6 m/s) and each level adds +10% of the CURRENT speed, eased in
-// over the first 1.6 s of each level (reference ramp shape:
+// Round 4: downstream speed ramp (plan step C). The base current runs 20%
+// faster (8 -> 9.6 m/s) and each level adds +10% of the CURRENT speed, eased
+// in over the first 1.6 s of each level (reference ramp shape:
 // `L.speed += (target - L.speed) * br(1.6, i)` taking 7 -> ~10.4 m/s).
-// A safety cap (see frame()) holds the speed at or below 1.4x the lateral
-// speed so the hull can always re-centre between obstacle groups; the
-// course plan, collision footprints, and scoring are untouched.
+// The ramp is now LIVE AND UNCAPPED: the old 9.8 m/s safety cap is gone (the
+// level-1 target 10.56 m/s already sat above it, so the ramp was dead flat
+// from 250 m). Lateral steering scales with forward speed so high speeds
+// stay threadable; collision footprints and scoring are untouched.
 const SPEED_BASE_METERS_PER_SECOND = BASE_SPEED_METERS_PER_SECOND * 1.2; // 9.6
 const SPEED_LEVEL_GAIN = 0.1; // +10% of current speed per level
 const SPEED_LEVEL_STEP_METERS = 250;
 /** Seconds of the exponential ease time constant (reference: br(1.6, i)). */
 const SPEED_EASE_SECONDS = 1.6;
+
+// Round 4: up-key throttle on top of the live ramp. Reference rapids.html
+// runs forward 7 base, +3.4 up, -3 down; the wide 1.0 / 0.5 contrast keeps
+// holding Up the fast (and riskier) line and coasting the controlled one.
+const SPEED_THROTTLE_UP = 1;
+const SPEED_THROTTLE_COAST = 0.5;
+// Round 4: lateral steering authority is a fraction of forward speed
+// (reference lateral velocity ~= 0.87 x speed), replacing the fixed 7 m/s.
+// Because both forward and lateral speed scale with the throttle and the
+// ramp, the ship's steering-per-metre ratio stays constant while the world
+// moves past faster.
+const LATERAL_SPEED_RATIO = 0.9;
 
 // Vessel footprint used for collision checks (ship.js hull is ~5.8 m long,
 // ~2.6 m wide).
@@ -113,6 +128,8 @@ export function start(options = {}) {
   // fallback at the bottom of start() keeps those seams working unchanged.
   const startOverlay = documentNode.querySelector('#start-overlay');
   const startButton = documentNode.querySelector('#start-button');
+  // Optional HUD root: receives data-speed / data-boost for the speed cue.
+  const hudNode = documentNode.querySelector('#hud');
 
   const scoreStore = createScoreStoreImpl();
   const view = createSceneImpl(sceneTHREE, { canvas });
@@ -309,13 +326,30 @@ export function start(options = {}) {
     if (startOverlay) startOverlay.hidden = !open;
   }
 
+  /** Show the start splash and hand focus to its Start button. */
+  function showStartSplash() {
+    setStartOverlay(true);
+    if (startButton && typeof startButton.focus === 'function') startButton.focus();
+  }
+
   // The run begins only from an explicit start press (R3 #6; Dylan-approved
   // gameplay exception over the reference's auto-run). The first user gesture
   // — the press itself — also satisfies the browser autoplay policy for the
-  // audio graph.
+  // audio graph. Round 4: the same press starts the next run from the splash
+  // the game-over flow returns to (state stays GameOver while the splash is
+  // up, so handleStartPress accepts GameOver as well as Boot) and resets the
+  // run state before the new run begins.
   function handleStartPress() {
-    if (game.getState() !== GameState.Boot) return;
+    const state = game.getState();
+    if (state !== GameState.Boot && state !== GameState.GameOver) return;
+    if (state === GameState.GameOver) {
+      // Safety net: a run that reaches the splash without initials is still
+      // recorded exactly once under the default RUNNER name.
+      recordFinalScore('');
+      setGameOverPanel(false);
+    }
     setStartOverlay(false);
+    resetRunState();
     beginRun();
   }
 
@@ -349,35 +383,41 @@ export function start(options = {}) {
     distanceMeters = 0;
     nextKilometer = 1;
     courseCompleted = false;
+    // Round 4: every run restarts the ramp from the base current (9.6 m/s,
+    // level 1) so the ramp is live from the first metre of each run.
+    runSpeed = SPEED_BASE_METERS_PER_SECOND;
+    speedLevel = 0;
+    currentForwardSpeed = SPEED_BASE_METERS_PER_SECOND * SPEED_THROTTLE_UP;
     ship.group.position.x = 0;
     ship.group.position.z = SHIP_WORLD_Z;
     course.group.position.z = 0;
     if (typeof view.update === 'function') view.update();
   }
 
-  function restartRun() {
-    if (game.getState() !== GameState.GameOver) return;
-    // Persist the abandoned run under a default name before restarting, so
-    // the score is recorded exactly once no matter how the run ends.
-    recordFinalScore('');
-    resetRunState();
-    game.restart({ level: 1, scoreTable: scoreStore.list() });
+  /**
+   * Round 4 game-over hand-off: after the initials are submitted (or the
+   * play-again path records a default name) the game-over panel closes and
+   * the start splash shows again. The state stays GameOver until the Start
+   * press begins the next run.
+   */
+  function returnToStartSplash() {
+    setGameOverPanel(false);
+    showStartSplash();
   }
 
   function handleInitialsSubmit(event) {
     if (event && typeof event.preventDefault === 'function') event.preventDefault();
     if (game.getState() !== GameState.GameOver || !initialsInput) return;
-    // Invalid (or empty) input keeps the panel open and the score pending:
-    // the run is never restarted without recording, and retrying the form
-    // stays possible. The Enter/Space and play-again paths restart anyway,
-    // recording under a default name when initials were never given.
+    // Empty/invalid input still records under the default RUNNER name (a
+    // score is never lost and no second entry can ever be created), then the
+    // game-over panel closes and the start splash shows again. The next run
+    // begins only on the Start press (or Enter/Space at the splash).
     const saved = recordFinalScore(initialsInput.value);
     if (!saved) {
       setText(status, 'Enter 1–3 letters or digits, then press Enter');
       return;
     }
-    setGameOverPanel(false);
-    restartRun();
+    returnToStartSplash();
   }
 
   function syncMuteButton() {
@@ -407,15 +447,21 @@ export function start(options = {}) {
     if (key) keyState[key] = true;
     if (key === 'm' || key === 'M') toggleMute();
     if (key === 'Enter' || key === ' ') {
-      // The start screen accepts Enter/Space as a secondary start path.
-      if (game.getState() === GameState.Boot) {
+      const state = game.getState();
+      // The start screen accepts Enter/Space as a secondary start path, both
+      // at boot and at the splash shown after game over.
+      const startSplashShowing = !startOverlay || !startOverlay.hidden;
+      if (state === GameState.Boot || (state === GameState.GameOver && startSplashShowing)) {
         if (event && typeof event.preventDefault === 'function') event.preventDefault();
         handleStartPress();
         return;
       }
-      if (game.getState() === GameState.GameOver) {
+      if (state === GameState.GameOver) {
+        // Game-over panel open: Enter/Space is the play-again path (records
+        // the run under the default name when initials were not given) and
+        // lands on the start splash rather than straight into a run.
         if (event && typeof event.preventDefault === 'function') event.preventDefault();
-        restartRun();
+        if (recordFinalScore('')) returnToStartSplash();
       }
     }
   }
@@ -443,13 +489,13 @@ export function start(options = {}) {
   let nextKilometer = 1;
   let running = true;
   let simulatedSeconds = 0;
-  // Issue #1 speed-ramp state: `runSpeed` is the eased current speed in
-  // m/s. It eases toward the level target on a wall-clock time constant
-  // (the reference ramp's shape) and is additionally held under a safety
-  // cap tied to the lateral speed, so the hull can always re-centre
-  // between obstacle groups.
+  // Speed-ramp state: `runSpeed` is the eased current ramp speed in m/s
+  // (target at level n = base * 1.1^(n-1), uncapped). The actual forward
+  // speed multiplies it by the up-key throttle; lateral steering scales with
+  // that forward speed (LATERAL_SPEED_RATIO).
   let runSpeed = SPEED_BASE_METERS_PER_SECOND;
   let speedLevel = 0;
+  let currentForwardSpeed = SPEED_BASE_METERS_PER_SECOND * SPEED_THROTTLE_UP;
 
   /**
    * Resolve obstacle collisions for the current frame.
@@ -494,10 +540,33 @@ export function start(options = {}) {
     const state = game.getState();
     const turn = (keyState.ArrowLeft || keyState.a || keyState.A ? -1 : 0)
       + (keyState.ArrowRight || keyState.d || keyState.D ? 1 : 0);
-    const speed = keyState.ArrowUp || keyState.w || keyState.W ? 1 : 0.65;
+    // Round 4: up-key throttle is 1.0 (Up held) vs 0.5 (coasting), applied
+    // on top of the live uncapped ramp.
+    const throttle = keyState.ArrowUp || keyState.w || keyState.W
+      ? SPEED_THROTTLE_UP
+      : SPEED_THROTTLE_COAST;
+
+    // Advance the live speed ramp while a run is live. The target at level n
+    // is base * 1.1^(n-1) growing from 9.6 m/s; there is no speed cap. The
+    // ease is the reference ramp's shape `L.speed += (target - L.speed) *
+    // br(1.6, i)` (a ~1.6 s exponential close after each level change).
+    if (state === GameState.Running) {
+      speedLevel = Math.min(MAX_LEVEL - 1, Math.floor(distanceMeters / SPEED_LEVEL_STEP_METERS));
+      const speedTarget = SPEED_BASE_METERS_PER_SECOND
+        * Math.pow(1 + SPEED_LEVEL_GAIN, speedLevel);
+      const ease = 1 - Math.exp(-deltaSeconds * (3 / SPEED_EASE_SECONDS));
+      runSpeed += (speedTarget - runSpeed) * ease;
+    }
+    const forwardSpeed = runSpeed * throttle;
+    currentForwardSpeed = forwardSpeed;
 
     water.update(simulatedSeconds, distanceMeters);
-    ship.update(simulatedSeconds, { speed, turn });
+    // Visual speed cue: the ship's wake length, bow-foam flare, heeling and
+    // pennant flutter read the speed factor. Up at the base current is full
+    // 1.0; coasting is 0.5 (was 0.65), so the up-key difference is visible
+    // on the hull as well as on the HUD speed readout below.
+    const visualSpeed = Math.min(1, forwardSpeed / SPEED_BASE_METERS_PER_SECOND);
+    ship.update(simulatedSeconds, { speed: visualSpeed, turn });
 
     if (state === GameState.Running) {
       // The ship's cross-section sits at course distance travel + 6; clamp it
@@ -506,36 +575,24 @@ export function start(options = {}) {
       const centreline = plan.centrelineAt(shipCourseDistance);
       const limit = plan.channelHalfWidthMeters - SHIP_HALF_WIDTH;
       if (turn !== 0) {
-        ship.group.position.x += turn * LATERAL_SPEED_METERS_PER_SECOND * deltaSeconds;
+        // Round 4: lateral steering scales with forward speed
+        // (LATERAL_SPEED_RATIO x speed, ~0.9, was a fixed 7 m/s), so high
+        // ramp speeds stay threadable and the steering-per-metre ratio is the
+        // same whether Up is held or not. The channel clamp below still
+        // holds the hull inside the river.
+        const lateralSpeed = LATERAL_SPEED_RATIO * forwardSpeed;
+        ship.group.position.x += turn * lateralSpeed * deltaSeconds;
       }
       ship.group.position.x = Math.min(
         limit + centreline,
         Math.max(-limit + centreline, ship.group.position.x)
       );
 
-      // Downstream motion: the course scrolls at the run speed while the ship
-      // holds its world position, so obstacles visibly approach and the
-      // generated difficulty ramp (density, gap width, bends) is experienced.
-      // Issue #1: the run speed ramps with level — base 9.6 m/s, +10% of
-      // the current speed per level, eased with the reference ramp's shape
-      // `L.speed += (target - L.speed) * br(1.6, i)` (a ~1.6 s exponential
-      // close after each level change). A reachability cap keeps the speed
-      // at or below the rate at which the level's gap positions can be
-      // threaded laterally (7 m/s lateral vs the bounded gap jumps), so
-      // fairness is preserved at every speed.
-      speedLevel = Math.min(MAX_LEVEL - 1, Math.floor(distanceMeters / SPEED_LEVEL_STEP_METERS));
-      const speedTarget = SPEED_BASE_METERS_PER_SECOND
-        * Math.pow(1 + SPEED_LEVEL_GAIN, speedLevel);
-      const ease = 1 - Math.exp(-deltaSeconds * (3 / SPEED_EASE_SECONDS));
-      runSpeed += (speedTarget - runSpeed) * ease;
-      // Safety cap: the forward speed stays within 1.4x the lateral speed
-      // (9.8 m/s) so the hull can always re-centre inside the channel
-      // between obstacle groups. Higher targets (level 9 reaches ~20.6
-      // m/s unclipped) are held at the cap, which keeps every run
-      // threadable by the shipped steering response.
-      const safetyCap = LATERAL_SPEED_METERS_PER_SECOND * 1.4; // 9.8 m/s
-      runSpeed = Math.min(runSpeed, safetyCap);
-      const scrollMeters = runSpeed * speed * deltaSeconds;
+      // Downstream motion: the course scrolls at the actual forward speed
+      // (ramp x up-key throttle) while the ship holds its world position, so
+      // obstacles visibly approach and the generated difficulty ramp
+      // (density, gap width, bends) is experienced at the ramped pace.
+      const scrollMeters = forwardSpeed * deltaSeconds;
       distanceMeters += scrollMeters;
       course.group.position.z += scrollMeters;
 
@@ -543,7 +600,16 @@ export function start(options = {}) {
       const score = Math.floor(distanceMeters / METERS_PER_SCORE_UNIT);
       if (score > game.getScore()) game.addScore(score - game.getScore());
       setHudScore(game.getScore());
-      setText(status, `Level ${game.getLevel()} — ${Math.floor(distanceMeters)} m`);
+      // Visual speed cue: live speed readout in the status line plus a
+      // data-speed / data-boost hook on the HUD for CSS-driven cues.
+      setText(
+        status,
+        `Level ${game.getLevel()} — ${Math.floor(distanceMeters)} m · ${forwardSpeed.toFixed(1)} m/s`
+      );
+      if (hudNode) {
+        hudNode.setAttribute('data-speed', forwardSpeed.toFixed(1));
+        hudNode.setAttribute('data-boost', throttle === SPEED_THROTTLE_UP ? 'true' : 'false');
+      }
 
       // Levels track distance so all nine committed level voice lines fire.
       const levelFromDistance = Math.min(MAX_LEVEL, Math.floor(distanceMeters / LEVEL_DISTANCE_METERS) + 1);
@@ -555,7 +621,7 @@ export function start(options = {}) {
         emitAudio('kilometer', { kilometer: nextKilometer, state });
         nextKilometer += 1;
       }
-      audio.setEngineIntensity(speed);
+      audio.setEngineIntensity(throttle);
 
       if (distanceMeters >= plan.lengthMeters) {
         courseCompleted = true;
@@ -592,10 +658,7 @@ export function start(options = {}) {
   // overlay exists (injected headless runtimes), fall back to the legacy
   // auto-start so those seams keep working unchanged.
   if (startOverlay || startButton) {
-    setStartOverlay(true);
-    if (typeof startButton === 'object' && startButton && typeof startButton.focus === 'function') {
-      startButton.focus();
-    }
+    showStartSplash();
   } else {
     beginRun();
   }
@@ -606,6 +669,8 @@ export function start(options = {}) {
     windowNode.riverRun = Object.freeze({
       game, view, water, ship, course, audio, scoreStore,
       getDistanceMeters: () => distanceMeters,
+      getSpeedMetersPerSecond: () => currentForwardSpeed,
+      getRampSpeedMetersPerSecond: () => runSpeed,
       getAudioEvents: () => audioEvents.slice(),
       getPendingFinalScore: () => (pendingFinalScore ? { ...pendingFinalScore } : null),
       getCourseCompleted: () => courseCompleted,
@@ -622,6 +687,8 @@ export function start(options = {}) {
   return {
     game, view, water, ship, course, audio, scoreStore,
     getDistanceMeters: () => distanceMeters,
+    getSpeedMetersPerSecond: () => currentForwardSpeed,
+    getRampSpeedMetersPerSecond: () => runSpeed,
     getAudioEvents: () => audioEvents.slice(),
     getPendingFinalScore: () => (pendingFinalScore ? { ...pendingFinalScore } : null),
     getCourseCompleted: () => courseCompleted,
