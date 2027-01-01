@@ -1,0 +1,10 @@
+command: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --virtual-time-budget=5000 --window-size=1280,800 --screenshot=test/evidence/scene.png http://127.0.0.1:8791/index.html
+chrome-version: Google Chrome 159.0.8154.113 
+exit: 0
+[44613:141492501:0101/061741.939388:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[44613:141492501:0101/061741.944495:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[44613:141492501:0101/061741.944610:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[44613:141492501:0101/061741.944952:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+Trying to load the allocator multiple times. This is *not* supported.
+12580 bytes written to file /Users/dylan/River Pilot/river-run-worktrees/graphics-scaffold/test/evidence/scene.png
+-rw-r--r--@ 1 dylan  staff    12K Jan  1 06:17 /Users/dylan/River Pilot/river-run-worktrees/graphics-scaffold/test/evidence/scene.png
