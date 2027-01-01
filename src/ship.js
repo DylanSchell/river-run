@@ -358,8 +358,16 @@ export function createShip(THREE, options = {}) {
   let wakeHistoryAccumulator = 0;
   // Segment strip: (WAKE_SEGMENTS + 1) rows of 2 vertices, built in the
   // mesh's local space (rotation.x = -90deg maps local +y to world -z and
-  // keeps local x as world x), so uv.y=1 rows sit at the stern and uv.y=0
-  // rows at the far end — exactly the quad's original orientation.
+  // keeps local x as world x). The foam fragment shader keys its bright
+  // stern churn to v = 1.0 - uv.y ~ 0.015, i.e. uv.y ~ 1, so row 0 carries
+  // uv.y = 1 and MUST sit at the stern anchor (local -y, the hull end):
+  // row 0 is the newest history sample, pinned at the ship, while the
+  // further rows stream aft toward the far end (local +y). This is the
+  // original static quad's convention (uv.y=1 edge = stern churn).
+  // (R3 bugfix: the ribbon rebuild had placed row 0 at local +y — the FAR
+  // end — inverting the trail against the shader, so the bright churn sat
+  // downstream, the border fade landed on the hull, and the frame showed no
+  // foam at the stern.)
   const wakePositions = new Float32Array((WAKE_SEGMENTS + 1) * 2 * 3);
   const wakeUvs = new Float32Array((WAKE_SEGMENTS + 1) * 2 * 2);
   const wakeIndices = [];
@@ -369,7 +377,7 @@ export function createShip(THREE, options = {}) {
   }
   for (let row = 0; row <= WAKE_SEGMENTS; row += 1) {
     const v = 1 - row / WAKE_SEGMENTS; // 1 at the stern row, 0 at the far end
-    const y = (0.5 - v) * WAKE_LENGTH_METERS; // local y: +12 at stern, -12 far
+    const y = (0.5 - v) * WAKE_LENGTH_METERS; // local y: -12 at stern, +12 far
     wakeUvs[row * 4] = 0;
     wakeUvs[row * 4 + 1] = v;
     wakeUvs[row * 4 + 2] = 1;
@@ -556,7 +564,7 @@ export function createShip(THREE, options = {}) {
       // the history sample it eases toward, scaled by how far down the
       // trail the row sits (the stern row stays pinned at 0).
       for (let row = 0; row <= WAKE_SEGMENTS; row += 1) {
-        const frac = row / WAKE_SEGMENTS; // 0 at stern, 1 at far end
+        const frac = row / WAKE_SEGMENTS; // 0 at the stern row (hull end), 1 at the far end
         // Ease across the history buffer: older samples sit further down.
         const histPos = frac * (wakeHistory.length - 1);
         const histIdx = Math.min(wakeHistory.length - 2, Math.floor(histPos));
@@ -566,9 +574,10 @@ export function createShip(THREE, options = {}) {
         // Lateral offset of this row: history lag, fading in from the
         // anchored stern end, clamped so the ribbon stays over the water.
         const localX = clamp((sampleX - group.position.x) * 1.6 * frac, -4.5, 4.5);
-        // Along-trail extent: from the stern anchor (local +y) down to the
-        // far end (local -y); the mesh centre sits at -wakeLength/2.
-        const y = (0.5 - frac) * wakeLength;
+        // Along-trail extent: the stern row (row 0) sits at local -y (the
+        // hull anchor, group z -3.2) and the far end streams to local +y;
+        // rotation.x = -90deg maps local +y to world -z (down-frame aft).
+        const y = (frac - 0.5) * wakeLength;
         wakePositions[row * 6] = localX - 5.5;
         wakePositions[row * 6 + 1] = y;
         wakePositions[row * 6 + 3] = localX + 5.5;
