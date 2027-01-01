@@ -52,6 +52,11 @@
         box-shadow: inset 0 -0.1rem 0 rgb(0 0 0 / 0.15);
       }
 
+      /* The sample's left pill pairs a red gem dot with the green one. */
+      #score-pill .pill-dot.red {
+        background: #e5484d;
+      }
+
       #score-pill #hud-score {
         font-size: 0.95rem;
         font-weight: 700;
@@ -230,6 +235,7 @@
          window.RiverHUD.setScore(score) and RiverHUD.setHearts(remaining). -->
     <div id="hud" aria-hidden="false">
       <div id="score-pill" class="pill" aria-label="Score">
+        <span class="pill-dot red" aria-hidden="true"></span>
         <span class="pill-dot" aria-hidden="true"></span>
         <span id="hud-score">0</span>
       </div>

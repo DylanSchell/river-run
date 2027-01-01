@@ -451,7 +451,10 @@ export function start(options = {}) {
       getAudioEvents: () => audioEvents.slice(),
       getPendingFinalScore: () => (pendingFinalScore ? { ...pendingFinalScore } : null),
       getCourseCompleted: () => courseCompleted,
-      step: (deltaSeconds) => frame(deltaSeconds)
+      step: (deltaSeconds) => frame(deltaSeconds),
+      // Harness-only freeze: stops the live rAF loop so virtual-time
+      // captures cannot advance the simulation past the posed frame.
+      dispose: () => { running = false; }
     });
   }
 
