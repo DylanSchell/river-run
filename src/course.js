@@ -446,13 +446,22 @@ export function verifyCourseFairness(plan) {
 // `rock`/`log` because they are plan-item kinds (pure logic, unchanged); the
 // colors are the buoy paints.
 const OBSTACLE_COLORS = Object.freeze({
-  rock: 0xe8413c, // red buoy body (was the gray rock)
-  log: 0x35b25a, // green buoy body (was the brown log)
+  rock: 0xf04a3e, // vivid signal-red buoy body (was the gray rock)
+  log: 0x3ecf62, // vivid signal-green buoy body (was the brown log)
   cap: 0xfdfdff, // white buoy cap / white rock filler
   snow: 0xf3f7fb // snow terrain
 });
 
 const GATE_COLOR = 0xf4c542;
+
+// Deterministic hash for the visual terrain scatter (pure; never feeds the
+// plan, collision, or anything headless).
+function hash01(n) {
+  let t = (n + 0x6d2b79f5) >>> 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
 
 export function createCourse(THREE, options = {}) {
   const group = new THREE.Group();
@@ -462,117 +471,357 @@ export function createCourse(THREE, options = {}) {
   const plan = options.plan || generateCoursePlan(options);
 
   // --- Snow banks ---------------------------------------------------------
-  // The flat dark-green bank boxes become a snow-white world: a snow slab on
-  // each side (same footprint as before, so the channel edges and collisions
-  // are untouched), a bluish snow shelf hugging the waterline, soft contour
-  // strips across the slab, clusters of white sphere "trees", and tiny
-  // house props. All decoration is deterministic (seeded PRNG) and purely
-  // visual; nothing here feeds the collision or plan logic.
-  const bankLength = plan.lengthMeters + 80;
-  const bankOffset = plan.channelHalfWidthMeters + 10;
-  const bankCenterZ = -plan.lengthMeters / 2 + 40;
+  // The reference frame is a snow-white terrain FIELD filling both sides of
+  // the channel: soft contour lines, dense clusters of white sphere trees,
+  // tiny houses, and small dark-accented props. All of it is deterministic
+  // (seeded hash of an integer cell) and purely visual; nothing here feeds
+  // the collision or plan logic. The scatter spans the whole camera width so
+  // the banks never show an outer edge.
+  const bankLength = plan.lengthMeters + 240;
+  const bankCenterZ = -plan.lengthMeters / 2 + 60;
+  // The visual field only has to cover the camera frame: at the sample
+  // framing the frame is ~62 m tall and ~100 m wide, so 70 m half-width is
+  // comfortably past the frame edge on any reasonable aspect.
+  const fieldHalfWidth = 70;
 
+  // Bright high-key snow, iteration 8: the sample's banks read BRIGHT
+  // WHITE / very light cool grey on BOTH banks — the shaded bank no longer
+  // sinks into bluish-grey. A faint cool-white emissive lift raises the
+  // shadow side without flattening the lit side.
   const snowMaterial = new THREE.MeshStandardMaterial({
-    color: options.bankColor ?? OBSTACLE_COLORS.snow,
+    color: options.bankColor ?? 0xfbf8f2,
     roughness: 0.95,
-    metalness: 0
+    metalness: 0,
+    emissive: 0xdde6f2,
+    emissiveIntensity: 0.32
   });
-  const shelfMaterial = new THREE.MeshStandardMaterial({ color: 0xeef5fb, roughness: 0.95, metalness: 0 });
-  const contourMaterial = new THREE.MeshStandardMaterial({ color: 0xe0ebf5, roughness: 0.9, metalness: 0 });
-
-  const bankGeometry = new THREE.BoxGeometry(10, 0.5, bankLength);
-  const leftBank = new THREE.Mesh(bankGeometry, snowMaterial);
-  leftBank.position.set(-bankOffset, 0.05, bankCenterZ);
-  const rightBank = new THREE.Mesh(bankGeometry, snowMaterial);
-  rightBank.position.set(bankOffset, 0.05, bankCenterZ);
-  group.add(leftBank, rightBank);
-
-  // Waterline shelf: a slightly higher snow step between the channel edge
-  // and the bank slab, so the shore reads as layered snow, not a hard edge.
-  const shelfGeometry = new THREE.BoxGeometry(2.6, 0.6, bankLength);
-  for (const side of [-1, 1]) {
-    const shelf = new THREE.Mesh(shelfGeometry, shelfMaterial);
-    shelf.position.set(side * (plan.channelHalfWidthMeters + 1.3), 0.15, bankCenterZ);
-    group.add(shelf);
-  }
-
-  // Pale foam edge hugging the waterline: covers the strip between the
-  // water's shallow color and the snow shelf so no saturated blue band can
-  // appear where the channel meets the bank. Purely visual (transparent
-  // quads above the water surface at y = 0.08); foam-strip behavior in
-  // water.js is untouched.
-  const foamEdgeGeometry = new THREE.PlaneGeometry(3.4, bankLength);
-  const foamEdgeMaterial = new THREE.MeshBasicMaterial({
-    color: 0xf2faff,
-    transparent: true,
-    opacity: 0.55,
-    depthWrite: false
+  const contourMaterial = new THREE.MeshStandardMaterial({
+    color: 0xbcc3cd,
+    roughness: 0.9,
+    metalness: 0,
+    emissive: 0x000000
   });
-  for (const side of [-1, 1]) {
-    const foamEdge = new THREE.Mesh(foamEdgeGeometry, foamEdgeMaterial);
-    foamEdge.rotation.x = -Math.PI / 2;
-    foamEdge.position.set(side * (plan.channelHalfWidthMeters + 1.35), 0.08, bankCenterZ);
-    foamEdge.renderOrder = 2;
-    group.add(foamEdge);
-  }
 
-  // Soft contour bands: long thin lighter strips laid on the bank top like
-  // the contour lines in the reference art.
-  const contourGeometry = new THREE.BoxGeometry(0.5, 0.04, bankLength);
-  const contourOffsets = [-3.2, -0.6, 2.4];
-  for (const side of [-1, 1]) {
-    for (const offset of contourOffsets) {
-      const contour = new THREE.Mesh(contourGeometry, contourMaterial);
-      contour.position.set(side * (bankOffset + offset), 0.325, bankCenterZ);
-      group.add(contour);
+  // Snow field per side: starts hard at the channel edge (the waterline
+  // foam line from water.js covers the seam) and stretches far past the
+  // camera frame. The field receives the soft shadow of the tree clusters,
+  // like the sample. Crucially the INNER edge of each field follows the
+  // course plan's own centreline (centrelineAt), so the visible channel
+  // WINDS with the plan's lateral variation exactly like the sample — the
+  // water ribbon (water.js) bends along the same centreline, so the snow
+  // and water always meet at the same line. This is purely visual: the
+  // field is built in the course group's local space from the plan's
+  // centreline data; collision and the plan itself are untouched.
+  const visualCentreAt = typeof options.visualCentrelineAt === 'function'
+    ? options.visualCentrelineAt
+    : (distance) => {
+        const bendPhase = 0.9;
+        const base = plan.centrelineAt(Math.max(0, distance)) * 1.6;
+        const swell = Math.sin((distance / 175) * Math.PI * 2 + bendPhase * 1.31);
+        const slowSwell = Math.sin((distance / (175 * 2.6)) * Math.PI * 2 + bendPhase * 0.7);
+        const meander = Math.max(-9, Math.min(9, swell * 11 + slowSwell * 4.2));
+        return base + meander;
+      };
+  const visualHalfWidth = Number.isFinite(options.visualChannelHalfWidthMeters)
+    ? options.visualChannelHalfWidthMeters
+    : plan.channelHalfWidthMeters + 14;
+  // Inner edge = the painted waterline + a 1.2 m snow overlap under the
+  // foam strip, so no water edge is ever exposed raw.
+  const fieldInner = visualHalfWidth + 1.2;
+  const fieldWidth = fieldHalfWidth - fieldInner;
+  // Build each bank as a swept strip: for every z station the inner edge
+  // sits at centrelineAt(distance) +/- channelHalfWidth, the outer edge at
+  // the fixed fieldHalfWidth. Stations are dense enough that the bent edge
+  // reads as a smooth winding shoreline.
+  const bankStations = 220;
+  const bankFieldGeometries = [];
+  function buildBankField(side) {
+    const positions = new Float32Array(bankStations * 2 * 3);
+    const indices = [];
+    for (let row = 0; row < bankStations; row += 1) {
+      const z = bankCenterZ + bankLength / 2 - (row / (bankStations - 1)) * bankLength;
+      const distance = -z; // course-group local space: distance = -localZ
+      // The inner edge follows the SAME visual meander line the water
+      // ribbon paints (visualCentreAt), so the snow always meets the water
+      // at the painted waterline — including inside the visible S-curve.
+      const centre = visualCentreAt(Math.max(0, distance));
+      const innerX = centre + side * fieldInner;
+      const outerX = side * fieldHalfWidth;
+      const i = row * 2;
+      positions[i * 3] = innerX;
+      positions[i * 3 + 1] = 0;
+      positions[i * 3 + 2] = z;
+      positions[(i + 1) * 3] = outerX;
+      positions[(i + 1) * 3 + 1] = 0;
+      positions[(i + 1) * 3 + 2] = z;
+    }
+    for (let row = 0; row < bankStations - 1; row += 1) {
+      const a = row * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      // Wind so the top face points up (+y) toward the camera. Iteration 6:
+      // the RIGHT bank's winding was inverted (normals pointed -y), which
+      // made its shoreline foam shade/cull asymmetrically vs the left bank —
+      // both sides now wind identically upward.
+      indices.push(a, b, c, b, d, c);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(indices);
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.computeVertexNormals();
+    bankFieldGeometries.push(geometry);
+    const field = new THREE.Mesh(geometry, snowMaterial);
+    // Top face at the old slab height (0.3) so nothing z-fights; the
+    // waterline foam (water.js) draws over it with depthTest off.
+    field.position.y = 0.3;
+    field.receiveShadow = true;
+    group.add(field);
+  }
+  buildBankField(-1);
+  buildBankField(1);
+
+  // Contour RINGS: the sample's snow is marked with short CONCENTRIC ring
+  // outlines hugging the tree/house clusters in the ground plane — never
+  // long vertical lines. Each seeded cluster centre gets 2-4 thin closed
+  // torus rings at growing radii, sunk into the snow so only their tops
+  // peek through as thin terrain contours around the props.
+  const contourRingGeometries = [];
+  function addContourRings() {
+    const ringCount = 150;
+    for (let i = 0; i < ringCount; i += 1) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const ringSeed = (plan.seed ^ (0xc0ffee + i * 2654435761)) >>> 0;
+      const radius = 2.2 + hash01(ringSeed) * 3.8;
+      const z = bankCenterZ + bankLength / 2 - hash01(ringSeed + 1) * bankLength;
+      // Sit the rings on the prop scatter columns (the scatter lives from
+      // ~22 m out in 8.5 m steps) so they read as contours AROUND clusters.
+      const columnStep = Math.floor(hash01(ringSeed + 5) * 8);
+      const x = side * (visualHalfWidth + 11 + columnStep * 8.5 + (hash01(ringSeed + 2) - 0.5) * 5);
+      const ringsPerCentre = 2 + Math.floor(hash01(ringSeed + 3) * 3);
+      const ringMeshes = [];
+      // Organic nesting (iteration 4): gaps between rings grow irregularly
+      // (per-ring random spacing) instead of an even 0.55-step ladder.
+      let nest = 1;
+      for (let ring = 0; ring < ringsPerCentre; ring += 1) {
+        const r = radius * nest;
+        const torus = new THREE.TorusGeometry(r, 0.16, 5, 56);
+        const mesh = new THREE.Mesh(torus, contourMaterial);
+        mesh.rotation.x = -Math.PI / 2;
+        // Sunk just under the snow surface: only the top of the tube peeks
+        // through as a thin closed ring in the ground plane.
+        mesh.position.set(x + (hash01(ringSeed + 10 + ring) - 0.5) * 2, 0.26, z);
+        group.add(mesh);
+        ringMeshes.push(mesh);
+        nest += 0.45 + hash01(ringSeed + 20 + ring) * 0.5;
+      }
+      contourRingGeometries.push(...ringMeshes.map((mesh) => mesh.geometry));
     }
   }
+  addContourRings();
 
-  // Deterministic decoration scatter for trees and houses.
-  const decorRandom = createRandom((plan.seed ^ 0x9e3779b9) >>> 0);
-  const decorZMax = bankCenterZ + bankLength / 2 - 8;
-  const decorZMin = bankCenterZ - bankLength / 2 + 8;
-
-  const treeGeometry = new THREE.SphereGeometry(1, 10, 8);
-  const treeMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0 });
-  const treeShadeMaterial = new THREE.MeshStandardMaterial({ color: 0xe9f1f9, roughness: 0.9, metalness: 0 });
-  const houseBodyGeometry = new THREE.BoxGeometry(1.7, 1.2, 1.5);
-  const houseBodyMaterial = new THREE.MeshStandardMaterial({ color: 0xf7f3ea, roughness: 0.9, metalness: 0 });
-  const roofGeometry = new THREE.ConeGeometry(1.35, 0.85, 4);
-  const roofMaterial = new THREE.MeshStandardMaterial({ color: 0xaebfd1, roughness: 0.8, metalness: 0 });
-
-  for (const side of [-1, 1]) {
-    for (let z = decorZMax; z > decorZMin; z -= 10) {
-      const jitterZ = z - decorRandom() * 9;
-      // White sphere tree clusters: 2-4 blobs huddled together, sunk slightly
-      // into the snow so they read as soft mounds/bushes like the sample.
-      if (decorRandom() < 0.95) {
-        const clusterX = side * (plan.channelHalfWidthMeters + 5.5 + decorRandom() * 8.5);
-        const blobs = 2 + Math.floor(decorRandom() * 3);
-        for (let blob = 0; blob < blobs; blob += 1) {
-          const radius = 0.55 + decorRandom() * 0.85;
-          const tree = new THREE.Mesh(treeGeometry, decorRandom() < 0.5 ? treeMaterial : treeShadeMaterial);
-          tree.position.set(
-            clusterX + (decorRandom() - 0.5) * 2.8,
-            0.26 + radius * 0.55,
-            jitterZ + (decorRandom() - 0.5) * 2.8
-          );
-          tree.scale.setScalar(radius);
-          group.add(tree);
-        }
+  // Long sweeping contour STROKES (iteration 7): the sample's curves hug
+  // the WATERLINE and are denser near the channel. Strokes now start close
+  // to the painted waterline (2-14 m out) and sweep across with a gentle
+  // Z drift; most strokes live in the near-channel band, fewer wander far.
+  const contourStrokeGeometries = [];
+  function addContourStrokes() {
+    const strokeCount = 110;
+    for (let i = 0; i < strokeCount; i += 1) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const seed = (plan.seed ^ (0x5de5 ^ (i * 2246822519))) >>> 0;
+      // Bias placement toward the channel edge: 70% of strokes start within
+      // 8 m of the waterline, the rest spread further out.
+      const nearBand = hash01(seed + 7) < 0.7;
+      const startOut = nearBand ? 2 + hash01(seed + 6) * 6 : 8 + hash01(seed + 6) * 18;
+      const innerEdge = visualHalfWidth + 1.5;
+      const spanM = 22 + hash01(seed + 3) * 38;
+      const startX = side * (innerEdge + startOut);
+      const baseZ = bankCenterZ + bankLength / 2 - hash01(seed + 2) * bankLength;
+      const driftAmp = 2.5 + hash01(seed + 4) * 6;
+      const driftPhase = hash01(seed + 5) * Math.PI * 2;
+      const segments = 16;
+      for (let s = 0; s < segments; s += 1) {
+        const t0 = s / segments;
+        const t1 = (s + 1) / segments;
+        const x0 = startX + side * t0 * spanM;
+        const x1 = startX + side * t1 * spanM;
+        const z0 = baseZ + Math.sin(t0 * Math.PI * 1.6 + driftPhase) * driftAmp;
+        const z1 = baseZ + Math.sin(t1 * Math.PI * 1.6 + driftPhase) * driftAmp;
+        const dx = x1 - x0;
+        const dz = z1 - z0;
+        const seg = new THREE.CylinderGeometry(0.14, 0.14, Math.hypot(dx, dz) * 1.06, 5);
+        seg.rotateX(Math.PI / 2); // lay the cylinder along +z
+        const mesh = new THREE.Mesh(seg, contourMaterial);
+        mesh.position.set((x0 + x1) / 2, 0.27, (z0 + z1) / 2);
+        mesh.rotation.y = Math.atan2(dx, dz);
+        group.add(mesh);
+        contourStrokeGeometries.push(seg);
       }
-      // Tiny house props now and then, standing on the bank slab.
-      if (decorRandom() < 0.1) {
-        const houseX = side * (plan.channelHalfWidthMeters + 6 + decorRandom() * 7);
-        const house = new THREE.Group();
-        const body = new THREE.Mesh(houseBodyGeometry, houseBodyMaterial);
-        body.position.y = 0.6;
-        const roof = new THREE.Mesh(roofGeometry, roofMaterial);
-        roof.position.y = 1.6;
-        roof.rotation.y = Math.PI / 4;
-        house.add(body, roof);
-        house.position.set(houseX, 0.3, jitterZ);
-        group.add(house);
+    }
+  }
+  addContourStrokes();
+
+  // Deterministic decoration scatter: white sphere TREES (visible trunk +
+  // sphere crown, upright, grounded by a contact shadow), tiny white
+  // houses with pitched roofs and dark accents, and small dark rocks/posts.
+  // Iteration 4 mix (captured frames read as cloud blobs): ~60% tree
+  // clusters, ~15% houses, ~25% rocks/posts, ~0% empty. Trees get darker
+  // trunks and a shaded under-lobe so the crown reads crisply against the
+  // snow instead of melting into it. Placed by hashing a grid cell so the
+  // field is dense, varied, and stable without storing a walk.
+  const treeGeometry = new THREE.SphereGeometry(1, 14, 10);
+  const treeMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0 });
+  const treeShadeMaterial = new THREE.MeshStandardMaterial({ color: 0xeef3f9, roughness: 0.9, metalness: 0 });
+  // Iteration 8: the sample's trees are PLAIN WHITE SPHERES sitting on the
+  // snow — soft 3D shading, contact shadow, NO visible trunks, no
+  // lollipop sticks. Trunk geometry is gone entirely (deleted, not hidden).
+  const darkAccentMaterial = new THREE.MeshStandardMaterial({ color: 0x3c4653, roughness: 0.7, metalness: 0 });
+  // Iteration 6: houses are unmistakable landmarks — larger white box, DARK
+  // pitched roof (near-slate so it reads from above), dark door.
+  const houseBodyGeometry = new THREE.BoxGeometry(2.6, 1.7, 2.2);
+  const houseBodyMaterial = new THREE.MeshStandardMaterial({ color: 0xf7f3ea, roughness: 0.9, metalness: 0 });
+  const roofGeometry = new THREE.ConeGeometry(1.75, 1.15, 4);
+  const roofMaterial = new THREE.MeshStandardMaterial({ color: 0x39424f, roughness: 0.85, metalness: 0 });
+  const propGeometry = new THREE.BoxGeometry(0.35, 0.3, 0.35);
+  const rockGeometry = new THREE.DodecahedronGeometry(0.55, 0);
+  const rockMaterial = new THREE.MeshStandardMaterial({ color: 0x46515f, roughness: 0.8, metalness: 0 });
+  const postAccentGeometry = new THREE.CylinderGeometry(0.09, 0.12, 1.4, 6);
+  // Soft contact shadow: a flat dark-tinted disc lying on the snow under
+  // every tree cluster and house, so props sit ON the terrain instead of
+  // floating above it (the sample's soft grounding shadows).
+  const contactShadowGeometry = new THREE.CircleGeometry(1, 18);
+  const contactShadowMaterial = new THREE.MeshBasicMaterial({
+    color: 0x9aa0ad,
+    transparent: true,
+    opacity: 0.30,
+    depthWrite: false
+  });
+  function addContactShadow(x, z, radius) {
+    const shadow = new THREE.Mesh(contactShadowGeometry, contactShadowMaterial);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.set(x, 0.32, z);
+    shadow.scale.setScalar(radius);
+    group.add(shadow);
+  }
+
+  const cellSize = 9;
+  const cellsZ = Math.ceil(bankLength / cellSize);
+  for (const side of [-1, 1]) {
+    for (let row = 0; row < cellsZ; row += 1) {
+      for (let column = 0; column < 6; column += 1) {
+        const cellSeed = (plan.seed ^ ((row * 73856093) >>> 0) ^ ((column * 19349663) >>> 0) ^ (side > 0 ? 0 : 0x51ab)) >>> 0;
+        const roll = hash01(cellSeed);
+        const xJitter = (hash01(cellSeed + 1) - 0.5) * cellSize * 0.6;
+        const zJitter = (hash01(cellSeed + 2) - 0.5) * cellSize * 0.6;
+        const z = bankCenterZ + bankLength / 2 - (row + 0.5) * cellSize + zJitter;
+        // Density falls off gently away from the channel but stays dense.
+        // The start offset clears the centreline's maximum bend (the inner
+        // bank edge sways with centrelineAt), so no prop can land in water.
+        // Iteration 6: 10 m column spacing — dense like the sample, but
+        // each tree keeps its own crown and trunk visible.
+        const x = side * (fieldInner + 9 + column * 10 + xJitter);
+
+        if (roll < 0.68) {
+          // White sphere tree clusters (~68%): iteration 8 — the sample's
+          // trees are PLAIN WHITE SPHERES resting on the snow (soft shading
+          // + contact shadow), no trunks, no lollipops. Radius varies wide
+          // (0.8-2.5) and spheres sit so their bottoms just overlap the
+          // snow. Some clusters hug the waterline column (column 0 band).
+          const blobs = 1 + Math.floor(hash01(cellSeed + 3) * 2);
+          for (let blob = 0; blob < blobs; blob += 1) {
+            // Wide size variety: small spheres up to big ones.
+            const radius = 0.8 + hash01(cellSeed + 10 + blob * 7) * 1.7;
+            // Generous spread: each sphere sits clear of its neighbour so
+            // the gaps read against the snow.
+            const blobX = x + (hash01(cellSeed + 30 + blob * 3) - 0.5) * 7.0;
+            const blobZ = z + (hash01(cellSeed + 40 + blob * 5) - 0.5) * 7.0;
+            addContactShadow(blobX, blobZ + 0.2, radius * 1.05);
+            const sphere = new THREE.Mesh(treeGeometry, treeMaterial);
+            // Bottom touches/just overlaps the snow surface (bank top ~0.3).
+            sphere.position.set(blobX, 0.3 + radius * 0.88, blobZ);
+            sphere.scale.setScalar(radius);
+            sphere.castShadow = true;
+            group.add(sphere);
+          }
+        } else if (roll < 0.80) {
+          // Houses (~15%): unmistakable white box + dark pitched roof +
+          // dark door, larger than before so they read as landmarks.
+          const house = new THREE.Group();
+          const body = new THREE.Mesh(houseBodyGeometry, houseBodyMaterial);
+          body.position.y = 0.85;
+          const roof = new THREE.Mesh(roofGeometry, roofMaterial);
+          roof.position.y = 2.25;
+          roof.rotation.y = Math.PI / 4;
+          const door = new THREE.Mesh(propGeometry, darkAccentMaterial);
+          door.scale.set(1.4, 2.6, 0.5);
+          door.position.set(0, 0.75, 1.12);
+          house.add(body, roof, door);
+          house.position.set(x, 0.3, z);
+          house.rotation.y = hash01(cellSeed + 7) * Math.PI;
+          addContactShadow(x, z, 2.4);
+          body.castShadow = true;
+          roof.castShadow = true;
+          group.add(house);
+        } else {
+          // Small dark accents (~20%): faceted rocks or slim marker posts.
+          if (hash01(cellSeed + 8) < 0.6) {
+            const rock = new THREE.Mesh(rockGeometry, rockMaterial);
+            rock.position.set(x, 0.42, z);
+            rock.scale.setScalar(1.1 + hash01(cellSeed + 9) * 1.3);
+            rock.rotation.y = hash01(cellSeed + 9) * Math.PI;
+            addContactShadow(x, z, 0.9);
+            rock.castShadow = true;
+            group.add(rock);
+          } else {
+            const post = new THREE.Mesh(postAccentGeometry, darkAccentMaterial);
+            post.position.set(x, 0.3 + 0.7, z);
+            post.rotation.z = (hash01(cellSeed + 9) - 0.5) * 0.25;
+            addContactShadow(x, z, 0.55);
+            group.add(post);
+          }
+        }
+
+        // Iteration 7: a DENSER BAND of smaller props within ~15 m of the
+        // waterline on both banks — the sample's banks are richer with
+        // small spheres/rocks hugging the channel. Deterministic per cell,
+        // never landing in water (inner edge stays 2.5 m past the painted
+        // waterline overlap).
+        if (column === 0) {
+          const bandSeed = (cellSeed ^ 0x9e3779b9) >>> 0;
+          const bandCount = 2 + Math.floor(hash01(bandSeed) * 3);
+          for (let k = 0; k < bandCount; k += 1) {
+            const bx = side * (fieldInner + 2.5 + hash01(bandSeed + 1 + k * 5) * 12);
+            const bz = z + (hash01(bandSeed + 2 + k * 5) - 0.5) * cellSize * 0.8;
+            const pick = hash01(bandSeed + 3 + k * 5);
+            if (pick < 0.55) {
+              // Small plain white sphere — a young tree, bottom on the snow
+              // (iteration 8: spheres/rocks only, no stick-trees in the band).
+              const r2 = 0.45 + hash01(bandSeed + 4 + k * 5) * 0.5;
+              const sphere = new THREE.Mesh(treeGeometry, treeMaterial);
+              sphere.position.set(bx, 0.3 + r2 * 0.88, bz);
+              sphere.scale.setScalar(r2);
+              sphere.castShadow = true;
+              group.add(sphere);
+              addContactShadow(bx, bz, r2 * 1.1);
+            } else if (pick < 0.85) {
+              // Small dark rock.
+              const rock = new THREE.Mesh(rockGeometry, rockMaterial);
+              rock.position.set(bx, 0.36, bz);
+              rock.scale.setScalar(0.5 + hash01(bandSeed + 4 + k * 5) * 0.7);
+              rock.rotation.y = hash01(bandSeed + 4 + k * 5) * Math.PI;
+              addContactShadow(bx, bz, 0.5);
+              rock.castShadow = true;
+              group.add(rock);
+            } else {
+              // Tiny white sphere pebble.
+              const pebble = new THREE.Mesh(treeGeometry, treeShadeMaterial);
+              pebble.position.set(bx, 0.34, bz);
+              pebble.scale.set(0.35, 0.28, 0.35);
+              group.add(pebble);
+            }
+          }
+        }
       }
     }
   }
@@ -582,10 +831,16 @@ export function createCourse(THREE, options = {}) {
   // at the same position and rotation, with the same width/height envelope
   // the old rock/log scale math produced. Collision comes from the plan
   // items and is completely untouched.
-  const buoyBodyGeometry = new THREE.CylinderGeometry(0.62, 0.9, 1.2, 14);
-  const buoyCapGeometry = new THREE.CylinderGeometry(0.3, 0.38, 0.3, 10);
-  const buoyRedMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.rock, roughness: 0.55, metalness: 0 });
-  const buoyGreenMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.log, roughness: 0.55, metalness: 0 });
+  const buoyBodyGeometry = new THREE.SphereGeometry(1.05, 16, 12);
+  const buoyCapGeometry = new THREE.CylinderGeometry(0.42, 0.54, 0.4, 10);
+  // Iteration 8: the sample's buoys carry a lighter RING highlight on top.
+  // Same silhouette for red and green; only the fill colour differs. Pure
+  // visual — placement and collision come from the plan items, untouched.
+  const buoyRingGeometry = new THREE.TorusGeometry(0.62, 0.13, 8, 20);
+  const buoyRedMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.rock, roughness: 0.5, metalness: 0, emissive: 0x5a0f0c, emissiveIntensity: 0.55 });
+  const buoyGreenMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.log, roughness: 0.5, metalness: 0, emissive: 0x0c4a1e, emissiveIntensity: 0.55 });
+  const buoyRedRingMaterial = new THREE.MeshStandardMaterial({ color: 0xffb3ab, roughness: 0.6, metalness: 0, emissive: 0x7a2a24, emissiveIntensity: 0.5 });
+  const buoyGreenRingMaterial = new THREE.MeshStandardMaterial({ color: 0xa9f0bc, roughness: 0.6, metalness: 0, emissive: 0x1e6a34, emissiveIntensity: 0.5 });
   const whitePropMaterial = new THREE.MeshStandardMaterial({ color: OBSTACLE_COLORS.cap, roughness: 0.8, metalness: 0 });
   const whiteRockGeometry = new THREE.DodecahedronGeometry(0.5, 0);
   const gateMaterial = new THREE.MeshStandardMaterial({
@@ -611,37 +866,40 @@ export function createCourse(THREE, options = {}) {
       const buoy = new THREE.Group();
       const body = new THREE.Mesh(buoyBodyGeometry, isRock ? buoyRedMaterial : buoyGreenMaterial);
       const cap = new THREE.Mesh(buoyCapGeometry, whitePropMaterial);
-      cap.position.y = 0.72;
-      buoy.add(body, cap);
-      buoy.position.set(item.x, item.height / 2, distanceToZ(item.distance));
+      cap.position.y = 0.78;
+      // Lighter ring highlight around the cap, like the sample buoys.
+      const ring = new THREE.Mesh(
+        buoyRingGeometry,
+        isRock ? buoyRedRingMaterial : buoyGreenRingMaterial
+      );
+      ring.position.y = 0.72;
+      ring.rotation.x = Math.PI / 2;
+      buoy.add(body, cap, ring);
+      buoy.position.set(item.x, 0.5, distanceToZ(item.distance));
       buoy.rotation.y = item.rotation;
-      if (isRock) {
-        // Same envelope the rock mesh used: clamp(item.width / 1.8, 0.5, 2.4)
-        // wide, item.height tall.
-        const scale = clamp(item.width / 1.8, 0.5, 2.4);
-        buoy.scale.set(scale, item.height / 1.2, scale);
-      } else {
-        // Same envelope the log mesh used: clamp(item.width / 3.2, 0.4, 1.6)
-        // wide, item.height tall.
-        const squat = clamp(item.width / 3.2, 0.4, 1.6);
-        buoy.scale.set(squat, item.height / 1.2, squat);
-      }
+      // Round bodies with a small deterministic size variation, clearly
+      // visible from the top-down camera. The sample buoys read as fat
+      // red/green dots with white caps, so the bodies are generous.
+      const size = 1.5 + ((item.distance * 13 + (isRock ? 3 : 7)) % 5) * 0.1;
+      buoy.scale.setScalar(size);
       buoy.userData.obstacle = item;
+      body.castShadow = true;
       obstacleMeshes.push(buoy);
       group.add(buoy);
 
       // A small white rock beside some buoys, like the sample's rock filler.
       // It always stays inside the item's own span, never near the gap.
-      if (decorRandom() < 0.45) {
+      const fillerSeed = (plan.seed ^ Math.round(item.distance * 977) ^ (isRock ? 101 : 202)) >>> 0;
+      if (hash01(fillerSeed) < 0.45) {
         const filler = new THREE.Mesh(whiteRockGeometry, whitePropMaterial);
         const maxOffset = Math.max(0, item.width / 2 - 0.7);
         filler.position.set(
-          item.x + (decorRandom() - 0.5) * 2 * maxOffset,
+          item.x + (hash01(fillerSeed + 1) - 0.5) * 2 * maxOffset,
           0.32,
-          distanceToZ(item.distance) + (decorRandom() - 0.5) * 2
+          distanceToZ(item.distance) + (hash01(fillerSeed + 2) - 0.5) * 2
         );
         filler.rotation.y = item.rotation;
-        filler.scale.setScalar(0.6 + decorRandom() * 0.7);
+        filler.scale.setScalar(0.6 + hash01(fillerSeed + 3) * 0.7);
         group.add(filler);
       }
     }
@@ -690,23 +948,30 @@ export function createCourse(THREE, options = {}) {
       // Stage 1 course is static geometry; animation lives in ship/water.
     },
     dispose() {
-      bankGeometry.dispose();
-      shelfGeometry.dispose();
-      foamEdgeGeometry.dispose();
-      foamEdgeMaterial.dispose();
-      contourGeometry.dispose();
+      for (const geometry of bankFieldGeometries) geometry.dispose();
       snowMaterial.dispose();
-      shelfMaterial.dispose();
       contourMaterial.dispose();
+      for (const geometry of contourRingGeometries) geometry.dispose();
+      for (const geometry of contourStrokeGeometries) geometry.dispose();
       treeGeometry.dispose();
       treeMaterial.dispose();
       treeShadeMaterial.dispose();
+      darkAccentMaterial.dispose();
       houseBodyGeometry.dispose();
       houseBodyMaterial.dispose();
       roofGeometry.dispose();
       roofMaterial.dispose();
+      propGeometry.dispose();
+      rockGeometry.dispose();
+      rockMaterial.dispose();
+      postAccentGeometry.dispose();
+      contactShadowGeometry.dispose();
+      contactShadowMaterial.dispose();
       buoyBodyGeometry.dispose();
       buoyCapGeometry.dispose();
+      buoyRingGeometry.dispose();
+      buoyRedRingMaterial.dispose();
+      buoyGreenRingMaterial.dispose();
       buoyRedMaterial.dispose();
       buoyGreenMaterial.dispose();
       whitePropMaterial.dispose();
@@ -824,6 +1089,7 @@ function createStubThree() {
     SphereGeometry: StubGeometry,
     ConeGeometry: StubGeometry,
     DodecahedronGeometry: StubGeometry,
+    TorusGeometry: StubGeometry,
     CylinderGeometry: StubGeometry,
     MeshStandardMaterial: StubMaterial,
     MeshBasicMaterial: StubMaterial

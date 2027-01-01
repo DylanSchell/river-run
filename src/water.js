@@ -1,14 +1,26 @@
 /**
- * Stage 1 cartoon river water.
+ * Stage 1 cartoon river water (fix iteration 3).
  *
- * The public `createWater(THREE, options)` seam is unchanged from the Stage 0b
- * placeholder: the module still returns `{ mesh, update, dispose }` and the
- * mesh is added directly to the scene. The flat plane is replaced by a
- * self-contained animated shader surface (rolling waves, drifting sparkle,
- * stylized depth shading) plus foam-crest lines along both banks.
+ * The public `createWater(THREE, options)` seam is unchanged: the module
+ * still returns `{ mesh, update, dispose }` and the mesh is added straight
+ * to the scene.
  *
- * Everything is procedural GLSL — no textures, no runtime network access,
- * and no dependence on anything outside the vendored Three.js namespace.
+ * Iteration 3 changes, matched against sample-rapids.png:
+ *   - The channel shows OBVIOUS S-curves in frame: a visual meander offset
+ *     (the plan's bend + a slower swell, amplitude-gained) swings the water
+ *     and — identically — the snow banks (course.js rebuilds its inner edges
+ *     with the same `centrelineVisualAt`), so water and banks always meet at
+ *     the same line. Collision, plan data, and the ship's clamp are
+ *     untouched.
+ *   - The visual channel is WIDER than the collision channel: the painted
+ *     ribbon is `visualChannelHalfWidth` (>= plan half-width + 4 m) around
+ *     the swung centreline, so it fully contains the clamped collision band
+ *     at every distance while reading ~40% of frame width like the sample.
+ *   - Pale cornflower tone, soft longitudinal flow streaks, sparse foam
+ *     flecks, and a crisp irregular waterline foam band on both edges.
+ *
+ * Everything is procedural GLSL and geometry — no textures, no runtime
+ * network access.
  */
 
 const NOISE_GLSL = /* glsl */ `
@@ -30,120 +42,70 @@ float valueNoise(vec2 p) {
 }
 `;
 
-const WATER_VERTEX_SHADER = /* glsl */ `
-uniform float uTime;
-
+const RIVER_VERTEX_SHADER = /* glsl */ `
 varying vec3 vWorldPos;
-varying float vCrest;
-varying float vSlope;
-
-float waveHeight(vec2 p, float t) {
-  float h = 0.0;
-  // Long swell travelling downstream (world -z) so the flow reads directionally.
-  h += sin(p.y * 0.32 + t * 1.15) * 0.22;
-  h += sin(p.x * 0.55 - p.y * 0.21 + t * 0.85) * 0.14;
-  h += sin(p.x * 1.35 + p.y * 0.75 + t * 1.70) * 0.07;
-  h += sin((p.x - p.y) * 2.60 - t * 2.40) * 0.04;
-  return h;
-}
+varying vec2 vR;
 
 void main() {
-  vec3 transformed = position;
-  // The host mesh is rotated -90 degrees about X, so local (x, y) maps to
-  // world (x, -z). Drive the waves with local coordinates plus the time offset.
-  float h = waveHeight(position.xy, uTime);
-  transformed.z += h;
-
-  // Forward differences give the wave slope so the fragment stage can paint
-  // crest highlights without deriving derivatives.
-  float eps = 0.35;
-  float hx = waveHeight(position.xy + vec2(eps, 0.0), uTime);
-  float hy = waveHeight(position.xy + vec2(0.0, eps), uTime);
-  vSlope = length(vec2(hx - h, hy - h)) / eps;
-
-  vec4 worldPos = modelMatrix * vec4(transformed, 1.0);
+  vR = uv;
+  vec4 worldPos = modelMatrix * vec4(position, 1.0);
   vWorldPos = worldPos.xyz;
-  vCrest = h;
-
   gl_Position = projectionMatrix * viewMatrix * worldPos;
 }
 `;
 
-const WATER_FRAGMENT_SHADER = /* glsl */ `
+const RIVER_FRAGMENT_SHADER = /* glsl */ `
 uniform float uTime;
-uniform vec3 uDeepColor;
-uniform vec3 uShallowColor;
-uniform vec3 uSkyColor;
-uniform float uHalfWidth;
-uniform vec3 uFogColor;
-uniform float uFogNear;
-uniform float uFogFar;
+uniform float uScroll;
+uniform vec3 uWaterColor;
 
 varying vec3 vWorldPos;
-varying float vCrest;
-varying float vSlope;
+varying vec2 vR;
 
 ${NOISE_GLSL}
 
-float flowNoise(vec2 p, float t) {
-  // Advect the sample point downstream so the noise appears to flow with the
-  // current instead of sliding sideways.
-  vec2 drift = vec2(t * 0.06, -t * 0.55);
-  float n = valueNoise(p * 0.35 + drift);
-  n += valueNoise(p * 0.9 + drift * 1.7) * 0.5;
-  return n / 1.5;
-}
-
 void main() {
-  vec2 p = vWorldPos.xz;
+  // Course-space coordinates: the river's own scrolling frame. courseZ
+  // streams down-frame with the run; lateral is the ribbon's across-axis.
+  float courseZ = uScroll - vWorldPos.z;
+  float lateral = vR.x;
 
-  // Stylized depth: shallow, brighter water near the banks; deep, richer
-  // color through the middle of the channel.
-  float edge = clamp(abs(p.x) / uHalfWidth, 0.0, 1.0);
-  float depth = smoothstep(1.0, 0.35, edge);
-  vec3 base = mix(uShallowColor, uDeepColor, depth);
+  // --- Soft longitudinal flow streaks (the sample's water texture). ---
+  // Iteration 6: the sample's streaks follow the FLOW direction along the
+  // channel, so the noise is stretched hard along courseZ (low frequency
+  // across, high frequency along => long thin lines running downstream).
+  // The previous lateral*34 frequency made them read as vertical rain.
+  float streakNoise = valueNoise(vec2(lateral * 9.0, courseZ * 0.045));
+  float streak = smoothstep(0.50, 0.82, streakNoise);
+  // Iteration 8: stronger streak contrast — the sample's flow lines read
+  // clearly against the blue (was 0.22 / 0.15).
+  vec3 base = mix(uWaterColor, vec3(0.92, 0.96, 1.0), streak * 0.30);
 
-  // Flowing current streaks, stretched along the direction of travel. Kept
-  // faint so the surface reads as the sample's flat light blue.
-  float flow = flowNoise(vec2(p.x * 1.6, p.y * 0.45), uTime);
-  base += uShallowColor * (flow - 0.45) * 0.10;
+  // A second, sparser, slightly brighter streak layer for depth.
+  float streak2 = valueNoise(vec2(lateral * 6.0 + 7.3, courseZ * 0.028 + 2.1));
+  base = mix(base, vec3(0.96, 0.98, 1.0), smoothstep(0.66, 0.90, streak2) * 0.20);
 
-  // Cartoon wave crests: pale bands on the brightest wave tops.
-  float crestBand = smoothstep(0.14, 0.34, vCrest);
-  base = mix(base, uSkyColor * 0.95 + vec3(0.05), crestBand * 0.65);
+  // --- Sparse foam flecks drifting downstream. ---
+  vec2 fleckCell = vec2(lateral * 38.0, courseZ * 0.75);
+  float fleckHash = hash21(floor(fleckCell));
+  float fleckMask = step(0.988, fleckHash);
+  float fleckShape = smoothstep(0.28, 0.10, length(fract(fleckCell) - 0.5));
+  base = mix(base, vec3(1.0), fleckMask * fleckShape * 0.35);
 
-  // Crest strokes: thin pale lines where the surface tilts hardest, drawn
-  // from smooth value noise instead of hard pixel cells so they stay soft
-  // under the orthographic top-down camera.
-  float strokeNoise = valueNoise(p * 0.8 + vec2(uTime * 0.05, -uTime * 0.4));
-  float stroke = smoothstep(0.35, 0.9, vSlope) * smoothstep(0.35, 0.75, strokeNoise);
-  base = mix(base, uSkyColor, stroke * 0.45);
+  // A whisper of lighter tint hugging each bank.
+  float across = abs(vR.x - 0.5) * 2.0;
+  float bankGlow = smoothstep(0.88, 1.0, across) * 0.05;
+  base = mix(base, vec3(1.0), bankGlow);
 
-  // Sparkle: a few soft twinkling glints riding the surface.
-  vec2 sparkleGrid = p * 1.4 + vec2(0.0, uTime * 0.5);
-  vec2 sparkleCell = floor(sparkleGrid);
-  vec2 sparkleFrac = fract(sparkleGrid) - 0.5;
-  float sparkleSeed = hash21(sparkleCell);
-  float twinkle = sin(uTime * 2.4 + sparkleSeed * 40.0) * 0.5 + 0.5;
-  float dotShape = smoothstep(0.16, 0.0, length(sparkleFrac));
-  float sparkle = step(0.9, sparkleSeed) * smoothstep(0.6, 0.95, twinkle) * dotShape;
-  base += vec3(sparkle) * 0.25;
-
-  // Manual fog matched to the scene fog so distant water melts into the sky.
-  float depthToCamera = length(cameraPosition - vWorldPos);
-  float fogFactor = smoothstep(uFogNear, uFogFar, depthToCamera);
-  base = mix(base, uFogColor, fogFactor);
-
-  // Extra sky tint toward the far edge of the channel so the top of the
-  // frame blends smoothly instead of ending on a hard waterline.
-  float horizon = smoothstep(30.0, 95.0, depthToCamera);
-  base = mix(base, uFogColor, horizon * 0.85);
-
-  gl_FragColor = vec4(base, 1.0);
+  // Cancel the renderer's colour management: this ShaderMaterial writes
+  // display-referred values, so undo Three's linear->sRGB output encoding
+  // to land on the exact sample palette on screen.
+  vec3 srgb = mix(base * 12.92, 1.055 * pow(base, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), base));
+  gl_FragColor = vec4(srgb, 1.0);
 }
 `;
 
-const CREST_VERTEX_SHADER = /* glsl */ `
+const FOAM_VERTEX_SHADER = /* glsl */ `
 varying vec2 vUv;
 
 void main() {
@@ -152,7 +114,7 @@ void main() {
 }
 `;
 
-const CREST_FRAGMENT_SHADER = /* glsl */ `
+const FOAM_FRAGMENT_SHADER = /* glsl */ `
 uniform float uTime;
 uniform float uFlow;
 uniform vec3 uFoamColor;
@@ -162,128 +124,276 @@ varying vec2 vUv;
 ${NOISE_GLSL}
 
 void main() {
-  // uv.x runs across the strip (0 at the water line, 1 at the outer edge),
-  // uv.y runs along the river. The foam band hugs the water-side edge.
-  float along = vUv.y * 40.0;
-  float scroll = uTime * uFlow;
+  // The strip is built on the ribbon's own bent stations in JS, so the
+  // foam line sits exactly at the waterline by construction. uv.x runs 0
+  // at the snow-side (outer) edge to 1 at the waterline; uv.y is
+  // station-normalised along the strip. The sample's waterline is a CRISP
+  // thin white band hugging the water, slightly irregular along its length.
+  float inward = vUv.x; // 0 outer (snow), 1 at the waterline
 
-  float wobble = valueNoise(vec2(along * 0.8, scroll * 0.6)) * 0.5
-               + valueNoise(vec2(along * 2.3, scroll * 1.1)) * 0.28;
-  float edge = 0.30 + wobble * 0.42;
+  // Slight wobble of the waterline edge along the strip.
+  float wobble = (valueNoise(vec2(vUv.y * 30.0, 3.7)) - 0.5) * 0.16;
+  float edge = 0.40 + wobble;
 
-  float band = smoothstep(edge, edge * 0.45, vUv.x);
-  // Fade the strip out toward its outer edge so it never shows a hard rim.
-  band *= smoothstep(1.0, 0.72, vUv.x);
-  // Fade both river-length ends so the strip never shows hard corners.
-  band *= smoothstep(0.0, 0.03, vUv.y) * smoothstep(1.0, 0.97, vUv.y);
+  float core = smoothstep(edge, edge + 0.26, inward);
+  // A whisper of soft spill onto the snow just outside the band.
+  float rim = smoothstep(0.05, edge, inward) * (1.0 - core) * 0.12;
 
-  // Lumpy internal texture so the foam reads as bubbles, not a flat band.
-  float bubbles = valueNoise(vec2(vUv.x * 9.0, along * 1.6 + scroll * 1.4));
-  float alpha = band * (0.55 + bubbles * 0.45);
+  // Gentle thickness variation along the length. Kept mild (0.97-1.0) and
+  // the alpha floor is firm, so the band reads uniform and never fades out
+  // along either bank like an earlier iteration did on the right side.
+  float variation = 0.985 + 0.015 * valueNoise(vec2(vUv.y * 70.0, vUv.x * 2.0 + uTime * uFlow * 0.3));
 
-  // Occasional bright cap highlights along the foam line.
-  float caps = smoothstep(0.8, 1.0, valueNoise(vec2(along * 3.1, scroll * 0.9)));
-  vec3 color = mix(uFoamColor * 0.82, uFoamColor, caps);
-
+  float alpha = clamp(max(core * variation, rim), 0.94 * core, 1.0);
   if (alpha < 0.01) discard;
-  gl_FragColor = vec4(color, alpha * 0.9);
+  vec3 srgb = mix(uFoamColor * 12.92, 1.055 * pow(uFoamColor, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), uFoamColor));
+  gl_FragColor = vec4(srgb, min(alpha, 1.0));
 }
 `;
 
 export function createWater(THREE, options = {}) {
-  const width = options.width || 80;
-  const depth = options.depth || 240;
-  const riverWidth = options.riverWidth ?? 36;
+  const riverWidth = options.riverWidth ?? 24;
   const halfWidth = riverWidth / 2;
   const flowSpeed = options.flowSpeed ?? 0.55;
+  // The VISUAL channel is wider than the collision channel, but never so
+  // wide it could fail to contain the clamped band. The plan's own
+  // channelHalfWidth is passed in by the app; default assumes 12.
+  const planHalfWidth = Number.isFinite(options.planHalfWidthMeters) ? options.planHalfWidthMeters : halfWidth;
+  const visualHalfWidth = Math.max(
+    halfWidth + 4,
+    options.visualChannelHalfWidthMeters ?? planHalfWidth + 14
+  );
 
   const group = new THREE.Group();
   group.name = 'stage1-water';
   group.userData.stage = '1';
 
-  // --- Animated surface --------------------------------------------------
-  const geometry = new THREE.PlaneGeometry(width, depth, 96, 220);
-  const material = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uDeepColor: { value: new THREE.Color(options.deepColor ?? 0x6fb9f2) },
-      uShallowColor: { value: new THREE.Color(options.shallowColor ?? 0xb9e3fa) },
-      uSkyColor: { value: new THREE.Color(options.skyColor ?? 0xf4fbff) },
-      uHalfWidth: { value: halfWidth },
-      uFogColor: { value: new THREE.Color(options.fogColor ?? 0xe9f6fb) },
-      uFogNear: { value: options.fogNear ?? 35 },
-      uFogFar: { value: options.fogFar ?? 100 }
-    },
-    vertexShader: WATER_VERTEX_SHADER,
-    fragmentShader: WATER_FRAGMENT_SHADER
-  });
-  const surface = new THREE.Mesh(geometry, material);
-  surface.rotation.x = -Math.PI / 2;
-  surface.name = 'animated-water-surface';
-  group.add(surface);
-
-  // --- Bank foam crests ----------------------------------------------------
-  // uv.x=0 of a PlaneGeometry sits at local -x; each strip is mirrored so its
-  // uv.x=0 edge always faces the middle of the channel.
-  const crestWidth = options.crestWidth ?? 2.2;
-  const crestGeometry = new THREE.PlaneGeometry(crestWidth, depth, 1, 1);
-  const crestMaterials = [];
-
-  function addCrest(x, flipX) {
-    const crestMaterial = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
-      uniforms: {
-        uTime: { value: 0 },
-        uFlow: { value: flowSpeed },
-        uFoamColor: { value: new THREE.Color(options.foamColor ?? 0xffffff) }
-      },
-      vertexShader: CREST_VERTEX_SHADER,
-      fragmentShader: CREST_FRAGMENT_SHADER
-    });
-    crestMaterials.push(crestMaterial);
-
-    const strip = new THREE.Mesh(crestGeometry, crestMaterial);
-    strip.rotation.x = -Math.PI / 2;
-    if (flipX) {
-      strip.scale.x = -1;
+  // Centreline sampler (the course plan's own, visual only).
+  const planCentrelineAt = typeof options.centrelineAt === 'function' ? options.centrelineAt : null;
+  const bendPhase = 0.9;
+  function fallbackCentreAt(distance) {
+    const fairStart = 250;
+    if (distance <= fairStart) return 0;
+    const d = distance - fairStart;
+    const fadeRaw = Math.min(1, d / 150);
+    const fade = fadeRaw * fadeRaw * (3 - 2 * fadeRaw);
+    const progress = Math.min(1, d / 2000);
+    const amplitude = 2.0 + (6.0 - 2.0) * progress;
+    const wavelength = 220 + (140 - 220) * progress;
+    const wave = Math.sin((d / wavelength) * Math.PI * 2 + bendPhase);
+    const swell = Math.sin((d / (wavelength * 2.7)) * Math.PI * 2 + bendPhase * 1.7);
+    const offset = fade * (wave * 0.75 + swell * 0.25) * amplitude;
+    return Math.max(-6.6, Math.min(6.6, offset));
+  }
+  function centreAt(distance) {
+    if (planCentrelineAt) {
+      return planCentrelineAt(Math.max(0, distance));
     }
-    strip.position.set(x, 0.06, 0);
-    strip.renderOrder = 1;
-    group.add(strip);
-    return strip;
+    return fallbackCentreAt(distance);
   }
 
-  // The water group is placed at world (0, 0, -80) by the app, so the surface
-  // spans world z from +40 to -200 like the Stage 0b plane. The foam strips
-  // hug the channel edges (x = +/- riverWidth/2), inside the placeholder banks.
-  const crestInset = crestWidth / 2;
-  addCrest(-halfWidth - crestInset + 0.4, true);
-  addCrest(halfWidth + crestInset - 0.4, false);
+  // --- Visual meander -------------------------------------------------------
+  // The sample's channel swings much wider across the frame than the plan's
+  // bend sway alone shows. The visual waterline is the plan centreline plus
+  // a slower, amplitude-gained swell. course.js builds the snow banks' inner
+  // edges with this SAME function (passed back out via options), so water
+  // and banks always meet at the same line. Collision and the plan are
+  // untouched; the swing only shapes the painted world.
+  const swingGain = options.swingGain ?? 1.6;
+  const swellAmplitude = options.swellAmplitudeMeters ?? 11;
+  const swellWavelength = options.swellWavelengthMeters ?? 175;
+  // The app injects its own visualCentreAt so the ribbon and the banks are
+  // guaranteed to share the exact same line; the fallback below matches it.
+  const visualCentreAt = typeof options.visualCentreAt === 'function'
+    ? options.visualCentreAt
+    : (distance) => {
+        const base = centreAt(distance) * swingGain;
+        const swell = Math.sin((distance / swellWavelength) * Math.PI * 2 + bendPhase * 1.31);
+        const slowSwell = Math.sin((distance / (swellWavelength * 2.6)) * Math.PI * 2 + bendPhase * 0.7);
+        const meander = Math.max(-9, Math.min(9, swell * swellAmplitude + slowSwell * swellAmplitude * 0.38));
+        return base + meander;
+      };
 
-  // The `mesh` handle keeps the Stage 0b contract: app.js adds it straight to
-  // the scene. It is a group holding the animated surface plus the foam crests.
+  // --- Curved river ribbon ---------------------------------------------------
+  // Rebuilt every frame over the visible course window. Station 0 is well
+  // AHEAD of the ship (world z = +200) and stations run downstream.
+  const stationSpacing = 6;
+  const stationCount = 140;
+  const ribbonStartZ = 200;
+
+  const COLUMN_COUNT = 12;
+  const ribbonGeometry = new THREE.BufferGeometry();
+  {
+    const vertexCount = stationCount * COLUMN_COUNT;
+    const positions = new Float32Array(vertexCount * 3);
+    const uvs = new Float32Array(vertexCount * 2);
+    const indices = [];
+    for (let row = 0; row < stationCount - 1; row += 1) {
+      for (let col = 0; col < COLUMN_COUNT - 1; col += 1) {
+        const a = row * COLUMN_COUNT + col;
+        const b = a + COLUMN_COUNT;
+        // Winding upward (+y) so the ribbon's front face points up toward
+        // the top-down camera.
+        indices.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+    }
+    ribbonGeometry.setIndex(indices);
+    ribbonGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    ribbonGeometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    ribbonGeometry.computeVertexNormals();
+  }
+
+  const ribbonMaterial = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uScroll: { value: 0 },
+      // Sample-read water tone (iteration 5): pixel-sampled the reference
+      // mid-water at RGB(79,149,253) — a DISTINCTLY blue medium cornflower,
+      // clearly readable as water against the white banks. Iteration 4's
+      // 0xa9c6f5 was over-corrected to nearly white.
+      // Iteration 8: the sample's blue is slightly DEEPER and more saturated
+      // than iteration 5's pixel-matched tone (captured frames read a touch
+      // pale), nudged one step toward the sample's richer channel blue.
+      uWaterColor: { value: new THREE.Color(options.waterColor ?? 0x4388f2) }
+    },
+    vertexShader: RIVER_VERTEX_SHADER,
+    fragmentShader: RIVER_FRAGMENT_SHADER
+  });
+  const ribbon = new THREE.Mesh(ribbonGeometry, ribbonMaterial);
+  ribbon.position.y = 0;
+  ribbon.frustumCulled = false;
+  ribbon.name = 'river-ribbon';
+  group.add(ribbon);
+
+  // --- Crisp shoreline foam strips -------------------------------------------
+  const foamMaterials = [];
+  // Iteration 4: wider foam band with a firm, non-varying alpha along its
+  // whole length so BOTH banks carry an identical full-length waterline
+  // (the sample's foam never fades out on either side).
+  const foamHalfWidth = 1.9; // metres each side of the waterline
+
+  const foamGeometry = new THREE.BufferGeometry();
+  {
+    const vertexCount = stationCount * 2 * 2;
+    const positions = new Float32Array(vertexCount * 3);
+    const uvs = new Float32Array(vertexCount * 2);
+    const indices = [];
+    for (let edge = 0; edge < 2; edge += 1) {
+      const base = edge * stationCount * 2;
+      for (let row = 0; row < stationCount - 1; row += 1) {
+        const a = base + row * 2;
+        // Iteration 6: BOTH edges wind the same way so their computed
+        // normals both point +y. The right edge previously used the
+        // mirrored winding, giving it -y normals — the cause of the right
+        // bank's foam reading weaker than the left under the tilted camera.
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    foamGeometry.setIndex(indices);
+    foamGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    foamGeometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    foamGeometry.computeVertexNormals();
+  }
+
+  const foamMaterial = new THREE.ShaderMaterial({
+    transparent: true,
+    // Iteration 6: DoubleSide so BOTH shoreline strips shade identically
+    // no matter which way their quads wind — the right bank's foam used to
+    // read weaker because its strip's normals faced away from the camera.
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    depthTest: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uFlow: { value: flowSpeed },
+      uFoamColor: { value: new THREE.Color(options.foamColor ?? 0xffffff) }
+    },
+    vertexShader: FOAM_VERTEX_SHADER,
+    fragmentShader: FOAM_FRAGMENT_SHADER
+  });
+  foamMaterials.push(foamMaterial);
+  const foamMesh = new THREE.Mesh(foamGeometry, foamMaterial);
+  foamMesh.position.y = 0.06;
+  foamMesh.renderOrder = 1;
+  foamMesh.frustumCulled = false;
+  group.add(foamMesh);
+
   const mesh = group;
 
   let lastElapsed = 0;
+  let courseScroll = 0;
+
+  function rebuildRibbon() {
+    const positions = ribbonGeometry.attributes.position.array;
+    const uvs = ribbonGeometry.attributes.uv.array;
+    const foamPositions = foamGeometry.attributes.position.array;
+    const foamUvs = foamGeometry.attributes.uv.array;
+    for (let row = 0; row < stationCount; row += 1) {
+      const z = ribbonStartZ - row * stationSpacing;
+      const distance = courseScroll - z;
+      const centre = visualCentreAt(distance);
+      for (let col = 0; col < COLUMN_COUNT; col += 1) {
+        const i = row * COLUMN_COUNT + col;
+        positions[i * 3] = centre - visualHalfWidth + (col / (COLUMN_COUNT - 1)) * visualHalfWidth * 2;
+        positions[i * 3 + 1] = 0;
+        positions[i * 3 + 2] = z;
+        uvs[i * 2] = col / (COLUMN_COUNT - 1);
+        uvs[i * 2 + 1] = row / (stationCount - 1);
+      }
+      const vNorm = row / (stationCount - 1);
+      for (let edge = 0; edge < 2; edge += 1) {
+        const sign = edge === 0 ? -1 : 1;
+        const waterline = centre + sign * visualHalfWidth;
+        const outer = waterline + sign * foamHalfWidth;
+        const inner = waterline - sign * 0.4;
+        const base = edge * stationCount * 2 + row * 2;
+        foamPositions[base * 3] = outer;
+        foamPositions[base * 3 + 1] = 0;
+        foamPositions[base * 3 + 2] = z;
+        foamPositions[(base + 1) * 3] = inner;
+        foamPositions[(base + 1) * 3 + 1] = 0;
+        foamPositions[(base + 1) * 3 + 2] = z;
+        foamUvs[base * 2] = 0;
+        foamUvs[base * 2 + 1] = vNorm;
+        foamUvs[(base + 1) * 2] = 1;
+        foamUvs[(base + 1) * 2 + 1] = vNorm;
+      }
+    }
+    ribbonGeometry.attributes.position.needsUpdate = true;
+    ribbonGeometry.attributes.uv.needsUpdate = true;
+    ribbonGeometry.computeBoundingSphere();
+    foamGeometry.attributes.position.needsUpdate = true;
+    foamGeometry.attributes.uv.needsUpdate = true;
+  }
+
+  rebuildRibbon();
 
   return {
     mesh,
-    update(elapsedSeconds) {
+    /** The visual waterline centre at a course distance (banks + wake use it). */
+    visualCentreAt,
+    /** The visual channel half-width (meters). */
+    visualHalfWidth,
+    update(elapsedSeconds, scrollMeters) {
       const t = Number.isFinite(elapsedSeconds) ? elapsedSeconds : lastElapsed;
       lastElapsed = t;
-      material.uniforms.uTime.value = t;
-      for (const crestMaterial of crestMaterials) {
-        crestMaterial.uniforms.uTime.value = t;
+      if (Number.isFinite(scrollMeters) && scrollMeters !== courseScroll) {
+        courseScroll = scrollMeters;
+        rebuildRibbon();
+      }
+      ribbonMaterial.uniforms.uTime.value = t;
+      ribbonMaterial.uniforms.uScroll.value = courseScroll;
+      for (const foamMaterial of foamMaterials) {
+        foamMaterial.uniforms.uTime.value = t;
       }
     },
     dispose() {
-      geometry.dispose();
-      material.dispose();
-      crestGeometry.dispose();
-      for (const crestMaterial of crestMaterials) {
-        crestMaterial.dispose();
+      ribbonGeometry.dispose();
+      ribbonMaterial.dispose();
+      foamGeometry.dispose();
+      for (const foamMaterial of foamMaterials) {
+        foamMaterial.dispose();
       }
     }
   };
