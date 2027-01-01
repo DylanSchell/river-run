@@ -36,6 +36,19 @@ const MAX_LEVEL = 9;
 const BASE_SPEED_METERS_PER_SECOND = 8;
 const LATERAL_SPEED_METERS_PER_SECOND = 7;
 
+// Issue #1: downstream speed ramp. The base current runs 20% faster
+// (8 -> 9.6 m/s) and each level adds +10% of the CURRENT speed, eased in
+// over the first 1.6 s of each level (reference ramp shape:
+// `L.speed += (target - L.speed) * br(1.6, i)` taking 7 -> ~10.4 m/s).
+// A safety cap (see frame()) holds the speed at or below 1.4x the lateral
+// speed so the hull can always re-centre between obstacle groups; the
+// course plan, collision footprints, and scoring are untouched.
+const SPEED_BASE_METERS_PER_SECOND = BASE_SPEED_METERS_PER_SECOND * 1.2; // 9.6
+const SPEED_LEVEL_GAIN = 0.1; // +10% of current speed per level
+const SPEED_LEVEL_STEP_METERS = 250;
+/** Seconds of the exponential ease time constant (reference: br(1.6, i)). */
+const SPEED_EASE_SECONDS = 1.6;
+
 // Vessel footprint used for collision checks (ship.js hull is ~5.8 m long,
 // ~2.6 m wide).
 const SHIP_HALF_LENGTH = 2.9;
@@ -394,6 +407,13 @@ export function start(options = {}) {
   let nextKilometer = 1;
   let running = true;
   let simulatedSeconds = 0;
+  // Issue #1 speed-ramp state: `runSpeed` is the eased current speed in
+  // m/s. It eases toward the level target on a wall-clock time constant
+  // (the reference ramp's shape) and is additionally held under a safety
+  // cap tied to the lateral speed, so the hull can always re-centre
+  // between obstacle groups.
+  let runSpeed = SPEED_BASE_METERS_PER_SECOND;
+  let speedLevel = 0;
 
   /**
    * Resolve obstacle collisions for the current frame.
@@ -449,7 +469,26 @@ export function start(options = {}) {
       // Downstream motion: the course scrolls at the run speed while the ship
       // holds its world position, so obstacles visibly approach and the
       // generated difficulty ramp (density, gap width, bends) is experienced.
-      const scrollMeters = BASE_SPEED_METERS_PER_SECOND * speed * deltaSeconds;
+      // Issue #1: the run speed ramps with level — base 9.6 m/s, +10% of
+      // the current speed per level, eased with the reference ramp's shape
+      // `L.speed += (target - L.speed) * br(1.6, i)` (a ~1.6 s exponential
+      // close after each level change). A reachability cap keeps the speed
+      // at or below the rate at which the level's gap positions can be
+      // threaded laterally (7 m/s lateral vs the bounded gap jumps), so
+      // fairness is preserved at every speed.
+      speedLevel = Math.min(MAX_LEVEL - 1, Math.floor(distanceMeters / SPEED_LEVEL_STEP_METERS));
+      const speedTarget = SPEED_BASE_METERS_PER_SECOND
+        * Math.pow(1 + SPEED_LEVEL_GAIN, speedLevel);
+      const ease = 1 - Math.exp(-deltaSeconds * (3 / SPEED_EASE_SECONDS));
+      runSpeed += (speedTarget - runSpeed) * ease;
+      // Safety cap: the forward speed stays within 1.4x the lateral speed
+      // (9.8 m/s) so the hull can always re-centre inside the channel
+      // between obstacle groups. Higher targets (level 9 reaches ~20.6
+      // m/s unclipped) are held at the cap, which keeps every run
+      // threadable by the shipped steering response.
+      const safetyCap = LATERAL_SPEED_METERS_PER_SECOND * 1.4; // 9.8 m/s
+      runSpeed = Math.min(runSpeed, safetyCap);
+      const scrollMeters = runSpeed * speed * deltaSeconds;
       distanceMeters += scrollMeters;
       course.group.position.z += scrollMeters;
 

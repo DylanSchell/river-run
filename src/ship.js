@@ -335,19 +335,61 @@ export function createShip(THREE, options = {}) {
     `
   });
 
-  const wakeGeometry = new THREE.PlaneGeometry(11.0, 24.0, 1, 1);
+  // Steering-aware ribbon: instead of a static quad pinned to the hull, a
+  // position-history buffer (sampled every 0.095 s, newest first, the
+  // reference `o.unshift(o.pop()); o[0].set(l, c, 0)` shape) records where
+  // the stern has been. The trail is a segment strip rebuilt each frame
+  // from that history, so it bends with steering: the stern end stays
+  // anchored at the hull while each further row eases toward the older
+  // samples, hanging in the water the stern previously crossed — the
+  // ribbon curves through turns and straightens out when the turn is
+  // released.
+  const WAKE_HISTORY_SAMPLES = 8;
+  const WAKE_HISTORY_INTERVAL = 0.095; // seconds between history samples
+  const WAKE_SEGMENTS = 10;
+  const WAKE_LENGTH_METERS = 24.0; // world-space trail length (matches quad)
+  // History entries hold the stern's lateral position in the ship group's
+  // local frame (group.position.x, the frame app.js steers in). The buffer
+  // is seeded flat behind the stern so frame one renders a straight trail.
+  const wakeHistory = [];
+  for (let i = 0; i < WAKE_HISTORY_SAMPLES; i += 1) {
+    wakeHistory.push({ x: 0 });
+  }
+  let wakeHistoryAccumulator = 0;
+  // Segment strip: (WAKE_SEGMENTS + 1) rows of 2 vertices, built in the
+  // mesh's local space (rotation.x = -90deg maps local +y to world -z and
+  // keeps local x as world x), so uv.y=1 rows sit at the stern and uv.y=0
+  // rows at the far end — exactly the quad's original orientation.
+  const wakePositions = new Float32Array((WAKE_SEGMENTS + 1) * 2 * 3);
+  const wakeUvs = new Float32Array((WAKE_SEGMENTS + 1) * 2 * 2);
+  const wakeIndices = [];
+  for (let row = 0; row < WAKE_SEGMENTS; row += 1) {
+    const a = row * 2;
+    wakeIndices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+  for (let row = 0; row <= WAKE_SEGMENTS; row += 1) {
+    const v = 1 - row / WAKE_SEGMENTS; // 1 at the stern row, 0 at the far end
+    const y = (0.5 - v) * WAKE_LENGTH_METERS; // local y: +12 at stern, -12 far
+    wakeUvs[row * 4] = 0;
+    wakeUvs[row * 4 + 1] = v;
+    wakeUvs[row * 4 + 2] = 1;
+    wakeUvs[row * 4 + 3] = v;
+    wakePositions[row * 6] = -5.5;
+    wakePositions[row * 6 + 1] = y;
+    wakePositions[row * 6 + 2] = 0;
+    wakePositions[row * 6 + 3] = 5.5;
+    wakePositions[row * 6 + 4] = y;
+    wakePositions[row * 6 + 5] = 0;
+  }
+  const wakeGeometry = new THREE.BufferGeometry();
+  wakeGeometry.setIndex(wakeIndices);
+  wakeGeometry.setAttribute('position', new THREE.BufferAttribute(wakePositions, 3));
+  wakeGeometry.setAttribute('uv', new THREE.BufferAttribute(wakeUvs, 2));
   const wake = new THREE.Mesh(wakeGeometry, foamMaterial);
-  // The face/cheeks sit on the +z half of the deck, so +z is the boat's
-  // forward (bow-up-screen) direction; the stern is at -z. With
-  // rotation.x = -90deg the plane's uv.y=0 edge (shader v=1: far, faded end
-  // of the trail) maps to -z and uv.y=1 (shader v=0: stern churn) maps to
-  // +z... capture-verified: this orientation anchors the churn at the
-  // stern and streams the trails down-screen behind the boat. The quad is
-  // long (24 m) so the twin trails reach the bottom of frame like the
-  // sample; the world-space length is driven by wake.scale.z in update().
   wake.rotation.x = -Math.PI / 2;
   wake.position.set(0, 0.05, -8.4);
   wake.renderOrder = 2;
+  wake.frustumCulled = false; // vertices move every frame; skip bounds culling
   group.add(wake);
 
   // Bow foam collar: a tight, high-contrast splash patch that flares with speed.
@@ -482,19 +524,61 @@ export function createShip(THREE, options = {}) {
       const flagWave = Math.sin(t * (6 + motion * 6)) * (0.1 + motion * 0.16);
       flag.rotation.y = flagWave;
 
-      // Wake trail: longer and more opaque at speed. The plane is 24 m
-      // long; scaling z drives how far the twin trails stream down-frame
-      // (they should reach the bottom of the frame like the sample).
+      // Wake trail: longer and more opaque at speed.
       foamMaterial.uniforms.uTime.value = t;
       bowFoamMaterial.uniforms.uTime.value = t;
-      const wakeScaleZ = 0.9 + motion * 0.5;
-      wake.scale.set(1.0 + motion * 0.35, wakeScaleZ, 1);
-      wake.position.z = -3.2 - 12.0 * wakeScaleZ;
       bowFoam.scale.setScalar(0.75 + motion * 0.8);
 
       // Stern rings spawn periodically and drift aft while expanding.
       const delta = Math.min(0.1, Math.max(0, t - lastTime));
       lastTime = t;
+
+      // --- Position-history ribbon (issue #5) -----------------------------
+      // Sample the stern's lateral position into the history buffer every
+      // 0.095 s (newest entry first, like the reference
+      // `o.unshift(o.pop()); o[0].set(l, c, 0)`). The trail strip is then
+      // rebuilt from the history: the stern row stays anchored at the hull
+      // while each further row eases toward progressively older samples,
+      // so the ribbon hangs in the water the stern previously crossed —
+      // it bends through steering and straightens out when the turn is
+      // released.
+      wakeHistoryAccumulator += delta;
+      if (wakeHistoryAccumulator >= WAKE_HISTORY_INTERVAL) {
+        wakeHistoryAccumulator -= WAKE_HISTORY_INTERVAL;
+        wakeHistory.unshift(wakeHistory.pop());
+        wakeHistory[0].x = group.position.x;
+      }
+      // World-space length grows with speed like the old quad's scale.z.
+      const wakeLength = WAKE_LENGTH_METERS * (0.9 + motion * 0.5);
+      // Rebuild the segment strip in the mesh's local frame. The mesh is a
+      // child of the ship group, so local x is the group's steering frame:
+      // a row's offset is the lateral gap between the current stern and
+      // the history sample it eases toward, scaled by how far down the
+      // trail the row sits (the stern row stays pinned at 0).
+      for (let row = 0; row <= WAKE_SEGMENTS; row += 1) {
+        const frac = row / WAKE_SEGMENTS; // 0 at stern, 1 at far end
+        // Ease across the history buffer: older samples sit further down.
+        const histPos = frac * (wakeHistory.length - 1);
+        const histIdx = Math.min(wakeHistory.length - 2, Math.floor(histPos));
+        const histFrac = histPos - histIdx;
+        const sampleX = wakeHistory[histIdx].x
+          + (wakeHistory[histIdx + 1].x - wakeHistory[histIdx].x) * histFrac;
+        // Lateral offset of this row: history lag, fading in from the
+        // anchored stern end, clamped so the ribbon stays over the water.
+        const localX = clamp((sampleX - group.position.x) * 1.6 * frac, -4.5, 4.5);
+        // Along-trail extent: from the stern anchor (local +y) down to the
+        // far end (local -y); the mesh centre sits at -wakeLength/2.
+        const y = (0.5 - frac) * wakeLength;
+        wakePositions[row * 6] = localX - 5.5;
+        wakePositions[row * 6 + 1] = y;
+        wakePositions[row * 6 + 3] = localX + 5.5;
+        wakePositions[row * 6 + 4] = y;
+      }
+      wakeGeometry.attributes.position.needsUpdate = true;
+      // Centre the strip so its stern row (local +wakeLength/2) sits at
+      // the old quad's stern anchor (group z -3.2) and the far end streams
+      // down-frame; rotation.x = -90deg maps local +y to world -z.
+      wake.position.set(0, 0.05, -3.2 - wakeLength / 2);
       wakeSpawnAccumulator += delta * (0.4 + motion * 2.4);
       if (wakeSpawnAccumulator >= 1) {
         wakeSpawnAccumulator = 0;
