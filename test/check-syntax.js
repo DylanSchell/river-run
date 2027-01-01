@@ -37,6 +37,8 @@ const files = [
   'src/scores.js',
   'src/app.js',
   'test/run.js',
+  'test/scores.run.js',
+  'test/integration.run.js',
   'test/check-syntax.js'
 ];
 
