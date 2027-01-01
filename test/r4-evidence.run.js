@@ -1578,6 +1578,40 @@ function issue4SpeedAndSteering() {
       detail: { deepLateralSpeed: round(highProbe.lateralSpeed, 2) }
     });
 
+    // --- Visual speed cue: HUD data-speed / data-boost + status readout ---
+    // The Up-vs-coast contrast must also be readable from the DOM: app.js
+    // tags #hud with data-speed (m/s) and data-boost (true only while Up is
+    // held) and writes the live speed into the #status readout.
+    const cueFixture = startApp({ courseLengthMeters: 4000, clean: true });
+    pressStart(cueFixture);
+    const cueHud = cueFixture.documentNode.nodes['#hud'];
+    const cueStatus = cueFixture.documentNode.nodes['#status'];
+    for (let i = 0; i < 600; i += 1) cueFixture.app.step(dt); // coast ~5 s
+    const coastCue = {
+      speed: parseFloat(cueHud.attributes['data-speed']),
+      boost: cueHud.attributes['data-boost'],
+      status: cueStatus.textContent
+    };
+    steer(cueFixture, 'ArrowUp');
+    for (let i = 0; i < 120; i += 1) cueFixture.app.step(dt); // Up held ~2 s
+    const upCue = {
+      speed: parseFloat(cueHud.attributes['data-speed']),
+      boost: cueHud.attributes['data-boost'],
+      status: cueStatus.textContent
+    };
+    releaseKey(cueFixture, 'ArrowUp');
+    entry.checks.push({
+      name: 'speed cue reads from the HUD/status: data-speed + data-boost flip with Up, status carries m/s',
+      ok: Number.isFinite(coastCue.speed) && Number.isFinite(upCue.speed)
+        && coastCue.boost === 'false' && upCue.boost === 'true'
+        && upCue.speed > coastCue.speed * 1.5
+        && /m\/s/.test(upCue.status) && /m\/s/.test(coastCue.status),
+      detail: {
+        coast: { speed: coastCue.speed, boost: coastCue.boost, status: coastCue.status },
+        up: { speed: upCue.speed, boost: upCue.boost, status: upCue.status }
+      }
+    });
+
     // Source-level guard: the 9.8 m/s safety cap expression must be gone.
     const appSource = sourceText('src/app.js');
     entry.checks.push({
