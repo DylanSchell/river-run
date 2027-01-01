@@ -17,8 +17,20 @@
  *     ribbon is `visualChannelHalfWidth` (>= plan half-width + 4 m) around
  *     the authoritative centreline, so it fully contains the clamped
  *     collision band at every distance.
- *   - Pale cornflower tone, soft longitudinal flow streaks, sparse foam
- *     flecks, and a crisp irregular waterline foam band on both edges.
+ * Round-4 water surface (playtest note 6 — "blue background with a hazy
+ * white smear"):
+ *   - The milky white wash is GONE: the body is a deep cobalt-teal basin
+ *     shaded by a real depth field (deep mid-channel, shoaling to aqua at
+ *     the banks) with a swaying caustic vein network in the shallows.
+ *   - Flow-aligned streak lanes with real contrast (dark troughs subtracted,
+ *     lit ridges tinted blue, never milked toward white).
+ *   - Travelling warped crests and rotating spiral eddies drifting with the
+ *     current, both driven by uScroll and uTime.
+ *   - Sparse twinkling sparkle glints riding the crests/eddy arcs.
+ *   - Irregular lacy bank foam, torn-off streamers, and broken crest-lip
+ *     whitecaps; the crisp shoreline foam strips are unchanged.
+ *   - Palette is worked in the renderer's linear space and encoded to sRGB
+ *     at the end, matching Three's colour management.
  *
  * Everything is procedural GLSL and geometry — no textures, no runtime
  * network access.
@@ -65,43 +77,137 @@ varying vec2 vR;
 
 ${NOISE_GLSL}
 
+// Ridged helper: thin bright veins from the zero-crossings of a noise field.
+float ridgeLine(float v, float sharpness) {
+  return pow(1.0 - abs(v * 2.0 - 1.0), sharpness);
+}
+
 void main() {
   // Course-space coordinates: the river's own scrolling frame. courseZ
-  // streams down-frame with the run; lateral is the ribbon's across-axis.
+  // streams down-frame with the run; lateral is the ribbon's across-axis
+  // (0..1 across the painted channel).
   float courseZ = uScroll - vWorldPos.z;
   float lateral = vR.x;
+  float across = abs(lateral - 0.5) * 2.0; // 0 = mid-channel, 1 = bank
 
-  // --- Soft longitudinal flow streaks (the sample's water texture). ---
-  // Iteration 6: the sample's streaks follow the FLOW direction along the
-  // channel, so the noise is stretched hard along courseZ (low frequency
-  // across, high frequency along => long thin lines running downstream).
-  // The previous lateral*34 frequency made them read as vertical rain.
-  float streakNoise = valueNoise(vec2(lateral * 9.0, courseZ * 0.045));
-  float streak = smoothstep(0.50, 0.82, streakNoise);
-  // Iteration 8: stronger streak contrast — the sample's flow lines read
-  // clearly against the blue (was 0.22 / 0.15).
-  vec3 base = mix(uWaterColor, vec3(0.92, 0.96, 1.0), streak * 0.30);
+  // Advected flow coordinate. uScroll carries the course past the ship; the
+  // uTime term is the river's own current, so the surface keeps moving even
+  // while a run sits at the start splash (uScroll frozen).
+  float zFlow = courseZ - uTime * 1.35;
 
-  // A second, sparser, slightly brighter streak layer for depth.
-  float streak2 = valueNoise(vec2(lateral * 6.0 + 7.3, courseZ * 0.028 + 2.1));
-  base = mix(base, vec3(0.96, 0.98, 1.0), smoothstep(0.66, 0.90, streak2) * 0.20);
+  // ============================================== DEPTH FIELD ===============
+  // A real depth basin: deepest along the channel line, shoaling toward both
+  // banks, broken up by slow sandbar-scale noise so the bed is uneven.
+  float basinNoise = valueNoise(vec2(lateral * 3.2 + 4.1, zFlow * 0.016));
+  float channelProfile = 1.0 - across * across;
+  float depth = clamp(channelProfile * 0.92 + (basinNoise - 0.5) * 0.34, 0.0, 1.0);
 
-  // --- Sparse foam flecks drifting downstream. ---
-  vec2 fleckCell = vec2(lateral * 38.0, courseZ * 0.75);
-  float fleckHash = hash21(floor(fleckCell));
-  float fleckMask = step(0.988, fleckHash);
-  float fleckShape = smoothstep(0.28, 0.10, length(fract(fleckCell) - 0.5));
-  base = mix(base, vec3(1.0), fleckMask * fleckShape * 0.35);
+  // Palette in the renderer's linear working space. Deep water is a deep
+  // saturated cobalt-teal; shallows lift toward a clearer aqua. NO near-white
+  // body tint anywhere (the milky white wash is gone): white is reserved for
+  // foam and sparkle only.
+  vec3 deepColor = uWaterColor * vec3(0.30, 0.50, 0.74);
+  vec3 shallowColor = mix(uWaterColor, vec3(0.16, 0.58, 0.72), 0.55);
+  vec3 color = mix(shallowColor, deepColor, smoothstep(0.08, 0.82, depth));
 
-  // A whisper of lighter tint hugging each bank.
-  float across = abs(vR.x - 0.5) * 2.0;
-  float bankGlow = smoothstep(0.88, 1.0, across) * 0.05;
-  base = mix(base, vec3(1.0), bankGlow);
+  // ============================================== CAUSTICS =================
+  // Two warped noise fields; their zero-crossings draw a caustic vein network
+  // that sways and reshapes over time. Strongest in the sunlit shallows right
+  // off the banks, fading toward the deep middle.
+  vec2 causticUv = vec2(lateral * 7.5, zFlow * 0.085);
+  float warpA = valueNoise(causticUv * 0.6 + vec2(uTime * 0.05, 0.0));
+  float warpB = valueNoise(causticUv * 1.9 + vec2(-uTime * 0.07, 3.1) + warpA * 0.9);
+  float causticVein = ridgeLine(warpB * 0.65 + warpA * 0.35, 7.0);
+  float causticMask = mix(0.35, 1.0, across);
+  color += vec3(0.07, 0.22, 0.21) * causticVein * causticMask;
+
+  // ============================================== FLOW STREAKS =============
+  // Long thin filaments stretched hard along the flow: high frequency across
+  // the ribbon, very low frequency along it. Three octaves give wide fast
+  // lanes with narrow threads between them. REAL contrast: dark troughs are
+  // subtracted from the body, lit ridges add clean blue colour, never milk.
+  float sWide = valueNoise(vec2(lateral * 11.0 + 1.7, zFlow * 0.026));
+  float sMid  = valueNoise(vec2(lateral * 23.0 + 8.3, zFlow * 0.048 + 4.2));
+  float sFine = valueNoise(vec2(lateral * 39.0 + 3.9, zFlow * 0.085 + 9.1));
+  float streakField = sWide * 0.46 + sMid * 0.34 + sFine * 0.20;
+  float streakRidge = smoothstep(0.54, 0.86, streakField);
+  float streakTrough = smoothstep(0.48, 0.22, streakField);
+
+  // Dark troughs: the slow deep slots between the fast lanes.
+  color *= 1.0 - 0.34 * streakTrough;
+  // Lit ridges: lighter, cleaner water riding the top of each lane.
+  color = mix(color, shallowColor * 1.1 + vec3(0.02, 0.05, 0.06), streakRidge * 0.55);
+
+  // ============================================== TRAVELLING CRESTS =======
+  // Downstream wave fronts whose phase drifts with the current and is warped
+  // across the channel so they arc and break rather than reading as straight
+  // stripes. Steep crest lips catch a bright cool rim; the face lightens.
+  float crestWarp = valueNoise(vec2(lateral * 4.5, zFlow * 0.045 + 1.3)) - 0.5;
+  float crestPhase = zFlow * 0.42 + lateral * 2.6 + crestWarp * 3.4;
+  float crestWave = sin(crestPhase);
+  float crest = smoothstep(0.45, 0.95, crestWave);
+  float crestLip = smoothstep(0.86, 1.0, crestWave);
+  color = mix(color, shallowColor * 1.25 + vec3(0.04, 0.09, 0.10), crest * 0.45);
+  color += vec3(0.10, 0.19, 0.20) * crestLip;
+
+  // ============================================== EDDIES ===================
+  // Rotating swirl cells drifting downstream between the crests. A spiral
+  // coordinate (angle + radius twist, angle turning with time) is sampled
+  // with value noise so each eddy reads as curved turning filaments, not a
+  // blob; its eye is a darker well.
+  vec2 eddyCell = vec2(lateral * 2.6, zFlow * 0.050);
+  vec2 eddyId = floor(eddyCell);
+  vec2 eddyF = fract(eddyCell) - 0.5;
+  vec2 eddyOff = (vec2(hash21(eddyId + 2.3), hash21(eddyId + 7.9)) - 0.5) * 0.44;
+  vec2 eddyRel = eddyF - eddyOff;
+  float eddyR = length(eddyRel) * 2.1;
+  float eddyAng = atan(eddyRel.y, eddyRel.x) + eddyR * 3.6 + uTime * 1.4 + hash21(eddyId + 5.1) * 6.283;
+  float eddySwirl = valueNoise(vec2(eddyR * 4.2 + hash21(eddyId) * 7.0, eddyAng * 0.9));
+  float eddyMask = smoothstep(1.0, 0.25, eddyR);
+  float eddyArcs = smoothstep(0.52, 0.82, eddySwirl) * eddyMask;
+  float eddyCore = smoothstep(0.42, 0.0, eddyR) * eddyMask;
+  color = mix(color, shallowColor * 1.2 + vec3(0.03, 0.07, 0.08), eddyArcs * 0.50);
+  color *= 1.0 - 0.22 * eddyCore;
+
+  // ============================================== SPARKLE ==================
+  // Sparse glints: jittered points with their own twinkle clocks, riding the
+  // crests and eddy arcs (a glint where the water turns to the light).
+  vec2 sparkCell = vec2(lateral * 44.0, zFlow * 1.05);
+  vec2 sparkId = floor(sparkCell);
+  vec2 sparkF = fract(sparkCell) - 0.5;
+  sparkF.x += (hash21(sparkId + 1.9) - 0.5) * 0.6;
+  sparkF.y += (hash21(sparkId + 6.7) - 0.5) * 0.6;
+  float sparkSeed = hash21(sparkId + 4.4);
+  float sparkClock = 0.5 + 0.5 * sin(uTime * (2.4 + sparkSeed * 6.0) + sparkSeed * 41.0);
+  float sparkShape = smoothstep(0.16, 0.01, length(sparkF * vec2(1.0, 0.7)));
+  float sparkle = step(0.90, sparkSeed) * sparkShape * smoothstep(0.55, 0.98, sparkClock);
+  sparkle *= 0.35 + 0.65 * max(crest, eddyArcs);
+  color += vec3(1.0) * sparkle * 0.85;
+
+  // ============================================== IRREGULAR BANK FOAM ======
+  // Foam where the current drags along both banks: a broken, lacy fringe
+  // whose reach in/out of the waterline wanders with low-frequency noise and
+  // whose lace is chewed by fast detail. Plus chunks torn loose into
+  // downstream streamers and occasional whitecaps on the steepest lips.
+  float foamEdge = across + (valueNoise(vec2(lateral * 6.0, zFlow * 0.09)) - 0.5) * 0.24;
+  float bankFoam = smoothstep(0.84, 1.0, foamEdge);
+  float foamLace = valueNoise(vec2(lateral * 16.0 + 2.7, zFlow * 0.36));
+  float foamChip = valueNoise(vec2(lateral * 30.0 + 5.1, zFlow * 0.75 + 1.9));
+  float foamField = foamLace * 0.58 + foamChip * 0.42;
+  float foam = bankFoam * smoothstep(0.36, 0.66, foamField);
+  float lipFoam = smoothstep(0.95, 1.0, foamEdge) * smoothstep(0.34, 0.58, foamField);
+  float ragged = valueNoise(vec2(lateral * 17.0 + 6.4, zFlow * 0.22));
+  float streamer = step(0.80, ragged) * smoothstep(0.62, 0.86, ragged)
+    * smoothstep(0.55, 0.90, across) * streakRidge;
+  float whitecap = crestLip * smoothstep(0.70, 0.92, valueNoise(vec2(lateral * 8.0, zFlow * 0.31)));
+  float foamAmount = clamp(foam * 0.72 + lipFoam * 0.90 + streamer * 0.55 + whitecap * 0.50, 0.0, 1.0);
+  color = mix(color, vec3(0.92, 0.96, 1.0), foamAmount);
+  color = clamp(color, 0.0, 1.6);
 
   // Cancel the renderer's colour management: this ShaderMaterial writes
   // display-referred values, so undo Three's linear->sRGB output encoding
   // to land on the exact sample palette on screen.
-  vec3 srgb = mix(base * 12.92, 1.055 * pow(base, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), base));
+  vec3 srgb = mix(color * 12.92, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), color));
   gl_FragColor = vec4(srgb, 1.0);
 }
 `;
