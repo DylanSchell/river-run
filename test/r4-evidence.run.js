@@ -98,7 +98,8 @@ function loadModule(path, names) {
 
 const courseModule = loadModule('src/course.js', [
   'DEFAULT_SEED', 'createCourse', 'generateCoursePlan', 'guaranteedGapAt',
-  'measureDensity', 'verifyCourseFairness'
+  'measureDensity', 'verifyCourseFairness', 'obstacleDensityAtDistance',
+  'steerableGapJumpMeters', 'usableTravelMeters'
 ]);
 const gameStateModule = loadModule('src/main.js', ['GameState', 'createGame']);
 const scoresModule = loadModule('src/scores.js', ['createScoreStore', 'gameOverSummary']);
@@ -117,6 +118,9 @@ const guaranteedGapAt = courseModule.guaranteedGapAt;
 const measureDensity = courseModule.measureDensity;
 const verifyCourseFairness = courseModule.verifyCourseFairness;
 const DEFAULT_SEED = courseModule.DEFAULT_SEED;
+const obstacleDensityAtDistance = courseModule.obstacleDensityAtDistance;
+const steerableGapJumpMeters = courseModule.steerableGapJumpMeters;
+const usableTravelMeters = courseModule.usableTravelMeters;
 
 // App constants mirrored from src/app.js (documented collision footprint).
 const SHIP_HALF_LENGTH = 2.9;
@@ -1805,11 +1809,37 @@ function issue7DifficultyCalibration() {
   const entry = check(7, 'difficulty calibration: density 4.0/100 m at 2 km, gap 3.4, min gap 3.2, hand-off k 0.65');
   try {
     const plan = generateCoursePlan({ lengthMeters: 2500 });
-    const farDensity = measureDensity(plan, 2000, 2200);
+
+    // The ramp TARGET at 2 km is the calibration statement; the observed
+    // spawn density in a 200 m band is a binomial draw around it (one seed
+    // swings 2.5-6.5 groups/100 m), so the observed gate is the MEAN over the
+    // 25 seeds (and the default seed is reported for evidence).
+    const targetDensity = obstacleDensityAtDistance(2000, plan.ramp) * 100;
     entry.checks.push({
-      name: '2 km density is the calibrated 4.0 groups per 100 m',
-      ok: farDensity > 3.6 && farDensity < 4.4,
-      detail: { farDensity: round(farDensity, 3), baseWas: 3.0 }
+      name: 'ramp target at 2 km is the calibrated 4.0 groups per 100 m',
+      ok: targetDensity > 3.95 && targetDensity < 4.05,
+      detail: { targetPer100m: round(targetDensity, 3), baseWas: 3.0 }
+    });
+    const densities = [];
+    for (let seed = 1; seed <= 25; seed += 1) {
+      densities.push(measureDensity(generateCoursePlan({ seed, lengthMeters: 2500 }), 2000, 2200));
+    }
+    const meanDensity = densities.reduce((sum, value) => sum + value, 0) / densities.length;
+    entry.checks.push({
+      name: 'observed 2 km density averages the calibrated 4.0 groups per 100 m (25 seeds)',
+      ok: meanDensity > 3.7 && meanDensity < 4.4,
+      detail: {
+        meanPer100m: round(meanDensity, 3),
+        defaultSeedPer100m: round(measureDensity(plan, 2000, 2200), 3),
+        min: round(Math.min.apply(null, densities), 2),
+        max: round(Math.max.apply(null, densities), 2),
+        baseWas: 3.0
+      }
+    });
+    entry.checks.push({
+      name: 'the ramp is materially harder than the round-3 3.0/100 m at 2 km',
+      ok: meanDensity > 3.3,
+      detail: { meanPer100m: round(meanDensity, 3) }
     });
 
     // Gap width at 2 km (mean of the groups in the 1900-2100 m band).
@@ -1836,31 +1866,55 @@ function issue7DifficultyCalibration() {
       }
     });
 
-    // Steerable hand-off: consecutive gap-centre shifts stay within
-    // k = 0.65 of the usable travel (spacing - 2 x hull half-length).
+    // Steerable hand-off (k = 0.65): the gap's ABSOLUTE centre may shift at
+    // most k x usable travel (spacing - 2 x hull half-length) between
+    // consecutive groups — the hull's lateral position is absolute, so this is
+    // the distance it has to cover. The bound and the usable-travel definition
+    // come from course.js's own exported rule, so the gate cannot drift from
+    // the generator's contract.
+    const expectedBound = 0.65 * usableTravelMeters(plan.crossSectionSpacingMeters, 2.9);
+    entry.checks.push({
+      name: 'hand-off bound is k = 0.65 x the usable travel (spacing - hull length)',
+      ok: Math.abs(plan.ramp.maxGapJumpMeters - expectedBound) < 1e-6
+        && Math.abs(plan.ramp.steerableHandoffFactor - 0.65) < 1e-9,
+      detail: {
+        rampBound: round(plan.ramp.maxGapJumpMeters, 4),
+        expectedBound: round(expectedBound, 4),
+        usableTravel: round(usableTravelMeters(plan.crossSectionSpacingMeters, 2.9), 3),
+        k: plan.ramp.steerableHandoffFactor
+      }
+    });
     let worstRatio = 0;
     let worstPair = null;
+    const overBudget = [];
     for (let i = 1; i < plan.obstacles.length; i += 1) {
       const previous = plan.obstacles[i - 1];
       const current = plan.obstacles[i];
       const spacing = current.distance - previous.distance;
-      const usable = spacing - 2 * SHIP_HALF_LENGTH;
-      if (usable <= 0) continue;
-      const shift = Math.abs(current.gapCentreRel - previous.gapCentreRel);
-      const ratio = shift / usable;
+      const allowed = steerableGapJumpMeters(spacing, plan.ramp);
+      if (!(allowed > 0)) continue;
+      const shift = Math.abs(current.gapCentre - previous.gapCentre);
+      const ratio = shift / allowed;
       if (ratio > worstRatio) {
         worstRatio = ratio;
         worstPair = {
           distance: round(current.distance, 1),
           spacing: round(spacing, 2),
-          shift: round(shift, 3)
+          shift: round(shift, 3),
+          allowed: round(allowed, 3)
         };
       }
+      if (ratio > 1 + 1e-9) overBudget.push({ distance: round(current.distance, 1), ratio: round(ratio, 3) });
     }
     entry.checks.push({
-      name: 'steerable hand-off: every gap-centre shift is <= 0.65 x usable travel',
-      ok: worstRatio <= 0.66,
-      detail: { worstRatio: round(worstRatio, 4), worstPair, kTarget: 0.65 }
+      name: 'steerable hand-off: every absolute gap-centre shift is <= k x usable travel (0.65 budget)',
+      ok: overBudget.length === 0,
+      detail: {
+        worstRatio: round(worstRatio, 4),
+        worstPair,
+        overBudget: overBudget.slice(0, 4),
+        kTarget: 0.65
+      }
     });
 
     // Fairness holds on the calibrated plan itself.
@@ -1995,6 +2049,8 @@ function captureFrames(capturesDir) {
       { page: 'wake.html', shot: 'wake' },
       { page: 'late.html', shot: 'late' },
       { page: 'water.html', shot: 'water' },
+      { page: 'speed-up.html', shot: 'speed-up' },
+      { page: 'speed-coast.html', shot: 'speed-coast' },
       { page: 'gameover.html', shot: 'gameover' },
       { page: 'splash-return.html', shot: 'splash-return' }
     ];
@@ -2005,7 +2061,7 @@ function captureFrames(capturesDir) {
     for (const page of pages) {
       for (const viewport of viewports) {
         const shotName = `${page.shot}-${viewport.suffix}.png`;
-        const userData = `/tmp/r4-qa-chrome-${port}-${page.shot}-${viewport.suffix}`;
+        const userData = `${$.NSTemporaryDirectory()}/r4-qa-chrome-${port}-${page.shot}-${viewport.suffix}`;
         removePath(userData);
         mkdirRecursive(userData);
         const shot = runTask(chrome, [
@@ -2016,7 +2072,19 @@ function captureFrames(capturesDir) {
           `--user-data-dir=${userData}`,
           `http://127.0.0.1:${port}/test/qa-harness/r4-pages/${page.page}`
         ]);
-        captures.push({ page: page.page, shot: shotName, width: viewport.width, height: viewport.height, exit: shot.status });
+        const shotPath = `${capturesDir}/${shotName}`;
+        const fileSize = runTask('/usr/bin/stat', ['-f', '%z', shotPath]);
+        const bytes = fileSize.status === 0 ? parseInt(fileSize.output.trim(), 10) : 0;
+        captures.push({
+          page: page.page,
+          shot: shotName,
+          path: shotPath,
+          width: viewport.width,
+          height: viewport.height,
+          exit: shot.status,
+          bytes,
+          ok: shot.status === 0 && bytes > 1000
+        });
         removePath(userData);
       }
     }
@@ -2032,7 +2100,18 @@ function captureFrames(capturesDir) {
     const linger = runTask('/bin/kill', ['-0', String(serverPid)]);
     if (linger.status === 0) runTask('/bin/kill', ['-KILL', String(serverPid)]);
   }
-  return { ran: true, port, serverUp, captures };
+  const failedShots = captures.filter((shot) => !shot.ok);
+  return {
+    ran: true,
+    port,
+    serverUp,
+    viewports: ['1280x800', '680x380'],
+    pages: ['start', 'running', 'gate', 'wake', 'late', 'water', 'speed-up', 'speed-coast', 'gameover', 'splash-return'],
+    total: captures.length,
+    failed: failedShots.length,
+    allOk: captures.length > 0 && failedShots.length === 0,
+    captures
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -2054,13 +2133,24 @@ function main() {
   issue7DifficultyCalibration();
   issue8Fairness();
 
-  const captures = captureFrames(capturesDir);
+  // Frame captures are expensive (one headless Chrome launch per page and
+  // viewport). $R4_SKIP_CAPTURES=1 runs the machine gates only; the default
+  // (and the committed evidence run) captures every pose at both viewports.
+  // NOTE: NSDictionary.objectForKey returns a truthy ObjC nil wrapper for a
+  // missing key, so the JS test must read the bridged string value (`.js`),
+  // not the wrapper's truthiness.
+  const skipCaptures = $.NSProcessInfo.processInfo.environment.objectForKey('R4_SKIP_CAPTURES');
+  const captures = skipCaptures && typeof skipCaptures.js === 'string' && skipCaptures.js !== ''
+    ? { ran: false, reason: 'R4_SKIP_CAPTURES set; frame captures skipped on request' }
+    : captureFrames(capturesDir);
 
   const issueList = [];
   for (let n = 1; n <= 8; n += 1) issueList.push(issues[n]);
   const passed = issueList.filter((entry) => entry.status === 'PASS').length;
   const failed = issueList.filter((entry) => entry.status === 'FAIL').length;
 
+  const capturesSkipped = !captures.ran && typeof captures.reason === 'string' && captures.reason.indexOf('R4_SKIP_CAPTURES') === 0;
+  const capturesOk = captures.ran ? !!captures.allOk : capturesSkipped;
   const results = {
     generatedBy: 'test/r4-evidence.run.js',
     head: null,
@@ -2072,7 +2162,8 @@ function main() {
       passed,
       failed,
       allGreen: failed === 0,
-      gateOk: failed === 0
+      capturesOk,
+      gateOk: failed === 0 && capturesOk
     }
   };
   try {
@@ -2105,12 +2196,20 @@ function main() {
     }
   }
   console.log('--------------------------------------------------------');
-  console.log(`Captures: ${captures.ran ? (captures.serverUp ? `${captures.captures.length} frame(s) in ${capturesDir}` : `server failed to start on port ${captures.port}`) : `skipped (${captures.reason})`}`);
-  console.log(`Summary: ${passed}/8 issues PASS, ${failed} FAIL`);
+  console.log(`Captures: ${captures.ran ? (captures.serverUp ? `${captures.captures.length} frame(s) in ${capturesDir}, ${captures.failed} failed` : `server failed to start on port ${captures.port}`) : `skipped (${captures.reason})`}`);
+  if (captures.ran && Array.isArray(captures.captures)) {
+    for (const shot of captures.captures) {
+      console.log(`  ${shot.ok ? 'ok  ' : 'FAIL'} ${capturesDir}/${shot.shot}  ${shot.bytes} bytes  exit=${shot.exit}`);
+    }
+  }
+  console.log(`Summary: ${passed}/8 issues PASS, ${failed} FAIL; captures ${capturesOk ? 'ok' : 'FAIL'}`);
   console.log(`Evidence: ${evidenceDir}/results.json`);
 
   if (failed > 0) {
     throw new Error(`R4 evidence gate failed: ${failed} issue(s) FAIL (${issueList.filter((entry) => entry.status === 'FAIL').map((entry) => entry.issue).join(', ')})`);
+  }
+  if (!capturesOk) {
+    throw new Error(`R4 evidence gate failed: frame captures did not complete (${captures.reason || `${captures.failed} shot(s) failed`})`);
   }
 }
 

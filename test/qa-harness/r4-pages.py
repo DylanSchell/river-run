@@ -83,11 +83,12 @@ HELPERS = """
   // error against 0.9 x the last forward step and settles instead of
   // chattering. Up is NOT held (coasting throttle), matching the bot
   // contract in test/r4-evidence.run.js.
-  function r4DriveTo(rr, target) {
+  function r4DriveTo(rr, target, holdUp) {
     var plan = rr.course.getPlan();
     var dt = 1 / 60;
     var steps = 0;
     var direction = 0;
+    if (holdUp) r4Key('keydown', 'ArrowUp');
     function setDirection(next) {
       if (next === direction) return;
       if (direction !== 0) r4Key('keyup', direction < 0 ? 'ArrowLeft' : 'ArrowRight');
@@ -119,7 +120,7 @@ HELPERS = """
       previous = now;
     }
     setDirection(0);
-    r4ReleaseAll();
+    if (!holdUp) r4ReleaseAll();
     return rr.getDistanceMeters();
   }
   // Freeze + single synchronous render + hand the canvas to the compositor.
@@ -252,6 +253,42 @@ WATER_INJECT = """<script>
 </script>
 """
 
+# --- speed-up.html: high speed, Up held (wake long, HUD boost on) -----------
+SPEED_UP_INJECT = """<script>
+""" + HELPERS + """
+  (function () {
+    r4WaitRunning(function (rr) {
+      // Up held for the whole approach: the throttle + live ramp raise the
+      // forward speed, so the wake lengthens, the bow flares and the HUD
+      // boost reads. Freeze on an open stretch at the ramped speed.
+      r4DriveTo(rr, 900, true);
+      r4Hud(rr);
+      if (window.RiverHUD && typeof window.RiverHUD.setSpeed === 'function') {
+        window.RiverHUD.setSpeed(18);
+      }
+      r4Freeze('SPEED-UP');
+    });
+  })();
+</script>
+"""
+
+# --- speed-coast.html: the same distance with Up released -------------------
+SPEED_COAST_INJECT = """<script>
+""" + HELPERS + """
+  (function () {
+    r4WaitRunning(function (rr) {
+      // Same course distance as speed-up, coasting throttle: the wake is
+      // shorter and the hull sits flat — the Up-vs-no-Up speed cue pair.
+      r4DriveTo(rr, 900, false);
+      r4ReleaseAll();
+      for (var i = 0; i < 30; i++) rr.step(1 / 60);
+      r4Hud(rr);
+      r4Freeze('SPEED-COAST');
+    });
+  })();
+</script>
+"""
+
 # --- gameover.html: the game-over initials panel ----------------------------
 GAMEOVER_INJECT = """<script>
 """ + HELPERS + """
@@ -297,6 +334,8 @@ PAGES = [
     ('wake.html', WAKE_INJECT),
     ('late.html', LATE_INJECT),
     ('water.html', WATER_INJECT),
+    ('speed-up.html', SPEED_UP_INJECT),
+    ('speed-coast.html', SPEED_COAST_INJECT),
     ('gameover.html', GAMEOVER_INJECT),
     ('splash-return.html', SPLASH_RETURN_INJECT),
 ]

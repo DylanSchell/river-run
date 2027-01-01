@@ -40,6 +40,7 @@ const files = [
   'test/scores.run.js',
   'test/integration.run.js',
   'test/course-fairness.run.js',
+  'test/r4-evidence.run.js',
   'test/check-syntax.js'
 ];
 
