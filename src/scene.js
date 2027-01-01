@@ -55,12 +55,14 @@ export function createScene(THREE, options = {}) {
   // sits far above the scene, so scene.fog (camera-distance based) would
   // wash everything out. The water shader fades gently with depth instead.
 
-  // Bright, soft fill from a near-white sky over a warm pale ground, plus a
-  // stronger warm key light: high-key cartoon lighting with gentle shading.
-  const ambient = new THREE.HemisphereLight(0xfdfefe, 0xd8e6ea, 2.2);
+  // Bright, soft fill from a warm white sky over a warm pale ground, plus a
+  // stronger warm key light: iteration 4 warms both so the snow reads warm
+  // white with soft warm shadows like the sample (previous cool fill made
+  // the banks read flat and icy).
+  const ambient = new THREE.HemisphereLight(0xfffaf0, 0xe8ddca, 2.2);
   scene.add(ambient);
 
-  const sun = new THREE.DirectionalLight(0xfff6e8, 2.6);
+  const sun = new THREE.DirectionalLight(0xffedda, 2.9);
   sun.position.set(-30, 42, 18);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -76,8 +78,8 @@ export function createScene(THREE, options = {}) {
   sun.shadow.bias = -0.0005;
   scene.add(sun, sun.target);
 
-  // A very soft cool rim keeps ship/bank separation without darkening mood.
-  const rim = new THREE.DirectionalLight(0xdcefff, 0.3);
+  // A very soft warm rim keeps ship/bank separation without darkening mood.
+  const rim = new THREE.DirectionalLight(0xeaf3ff, 0.3);
   rim.position.set(10, 8, -14);
   scene.add(rim);
 

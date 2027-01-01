@@ -75,11 +75,11 @@ void main() {
   // the streaks run WITH the channel like the sample's pale flow lines.
   float streakNoise = valueNoise(vec2(lateral * 34.0, courseZ * 0.10));
   float streak = smoothstep(0.50, 0.82, streakNoise);
-  vec3 base = mix(uWaterColor, vec3(0.84, 0.91, 1.0), streak * 0.10);
+  vec3 base = mix(uWaterColor, vec3(0.92, 0.96, 1.0), streak * 0.22);
 
   // A second, sparser, slightly brighter streak layer for depth.
   float streak2 = valueNoise(vec2(lateral * 20.0 + 7.3, courseZ * 0.05 + 2.1));
-  base = mix(base, vec3(0.90, 0.95, 1.0), smoothstep(0.70, 0.92, streak2) * 0.08);
+  base = mix(base, vec3(0.96, 0.98, 1.0), smoothstep(0.66, 0.90, streak2) * 0.15);
 
   // --- Sparse foam flecks drifting downstream. ---
   vec2 fleckCell = vec2(lateral * 38.0, courseZ * 0.75);
@@ -135,10 +135,12 @@ void main() {
   // A whisper of soft spill onto the snow just outside the band.
   float rim = smoothstep(0.05, edge, inward) * (1.0 - core) * 0.12;
 
-  // Gentle thickness variation along the length (never disappears).
-  float variation = 0.90 + 0.10 * valueNoise(vec2(vUv.y * 70.0, vUv.x * 2.0 + uTime * uFlow * 0.3));
+  // Gentle thickness variation along the length. Kept mild (0.97-1.0) and
+  // the alpha floor is firm, so the band reads uniform and never fades out
+  // along either bank like an earlier iteration did on the right side.
+  float variation = 0.985 + 0.015 * valueNoise(vec2(vUv.y * 70.0, vUv.x * 2.0 + uTime * uFlow * 0.3));
 
-  float alpha = clamp(core * variation + rim, 0.0, 1.0);
+  float alpha = clamp(max(core * variation, rim), 0.94 * core, 1.0);
   if (alpha < 0.01) discard;
   vec3 srgb = mix(uFoamColor * 12.92, 1.055 * pow(uFoamColor, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), uFoamColor));
   gl_FragColor = vec4(srgb, min(alpha, 1.0));
@@ -242,9 +244,10 @@ export function createWater(THREE, options = {}) {
     uniforms: {
       uTime: { value: 0 },
       uScroll: { value: 0 },
-      // Sample-matched light cornflower: the sample's mid-water tone is a
-      // soft cornflower, not a strong azure.
-      uWaterColor: { value: new THREE.Color(options.waterColor ?? 0x74a3f0) }
+      // Sample-matched pale washed cornflower (iteration 4b: one more step
+      // paler and desaturated than 4a): a light powder-blue with white
+      // painterly streaks like the sample's mid-water tone.
+      uWaterColor: { value: new THREE.Color(options.waterColor ?? 0xa9c6f5) }
     },
     vertexShader: RIVER_VERTEX_SHADER,
     fragmentShader: RIVER_FRAGMENT_SHADER
@@ -257,7 +260,10 @@ export function createWater(THREE, options = {}) {
 
   // --- Crisp shoreline foam strips -------------------------------------------
   const foamMaterials = [];
-  const foamHalfWidth = 1.6; // metres each side of the waterline
+  // Iteration 4: wider foam band with a firm, non-varying alpha along its
+  // whole length so BOTH banks carry an identical full-length waterline
+  // (the sample's foam never fades out on either side).
+  const foamHalfWidth = 1.9; // metres each side of the waterline
 
   const foamGeometry = new THREE.BufferGeometry();
   {

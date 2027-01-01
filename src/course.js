@@ -484,17 +484,17 @@ export function createCourse(THREE, options = {}) {
   // comfortably past the frame edge on any reasonable aspect.
   const fieldHalfWidth = 70;
 
-  // Bright high-key snow: the sample banks read almost pure white with only
-  // faint cool shading in the contours and tree undersides.
+  // Bright high-key snow, warmed one step (iteration 4): the sample snow
+  // reads warm white, not icy blue-white.
   const snowMaterial = new THREE.MeshStandardMaterial({
-    color: options.bankColor ?? OBSTACLE_COLORS.snow,
+    color: options.bankColor ?? 0xfaf5ec,
     roughness: 0.95,
     metalness: 0,
     emissive: 0x000000,
     emissiveIntensity: 0
   });
   const contourMaterial = new THREE.MeshStandardMaterial({
-    color: 0xaebfd2,
+    color: 0xbcc3cd,
     roughness: 0.9,
     metalness: 0,
     emissive: 0x000000
@@ -599,8 +599,11 @@ export function createCourse(THREE, options = {}) {
       const x = side * (visualHalfWidth + 11 + columnStep * 8.5 + (hash01(ringSeed + 2) - 0.5) * 5);
       const ringsPerCentre = 2 + Math.floor(hash01(ringSeed + 3) * 3);
       const ringMeshes = [];
+      // Organic nesting (iteration 4): gaps between rings grow irregularly
+      // (per-ring random spacing) instead of an even 0.55-step ladder.
+      let nest = 1;
       for (let ring = 0; ring < ringsPerCentre; ring += 1) {
-        const r = radius * (1 + ring * 0.55);
+        const r = radius * nest;
         const torus = new THREE.TorusGeometry(r, 0.16, 5, 56);
         const mesh = new THREE.Mesh(torus, contourMaterial);
         mesh.rotation.x = -Math.PI / 2;
@@ -609,34 +612,43 @@ export function createCourse(THREE, options = {}) {
         mesh.position.set(x + (hash01(ringSeed + 10 + ring) - 0.5) * 2, 0.26, z);
         group.add(mesh);
         ringMeshes.push(mesh);
+        nest += 0.45 + hash01(ringSeed + 20 + ring) * 0.5;
       }
       contourRingGeometries.push(...ringMeshes.map((mesh) => mesh.geometry));
     }
   }
   addContourRings();
 
-  // Deterministic decoration scatter: white sphere tree clusters, tiny
-  // houses, and small dark-accented props, placed by hashing a grid cell so
-  // the field is dense, varied, and stable without storing a walk.
+  // Deterministic decoration scatter: white sphere TREES (visible trunk +
+  // sphere crown, upright, grounded by a contact shadow), tiny white
+  // houses with pitched roofs and dark accents, and small dark rocks/posts.
+  // Iteration 4 mix (captured frames read as cloud blobs): ~60% tree
+  // clusters, ~15% houses, ~25% rocks/posts, ~0% empty. Trees get darker
+  // trunks and a shaded under-lobe so the crown reads crisply against the
+  // snow instead of melting into it. Placed by hashing a grid cell so the
+  // field is dense, varied, and stable without storing a walk.
   const treeGeometry = new THREE.SphereGeometry(1, 14, 10);
   const treeMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0 });
-  const treeShadeMaterial = new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.9, metalness: 0 });
+  const treeShadeMaterial = new THREE.MeshStandardMaterial({ color: 0xe7eef7, roughness: 0.9, metalness: 0 });
   const trunkGeometry = new THREE.CylinderGeometry(0.16, 0.22, 1.0, 6);
-  const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0xb9c4cf, roughness: 0.9, metalness: 0 });
+  const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x8b8177, roughness: 0.9, metalness: 0 });
   const darkAccentMaterial = new THREE.MeshStandardMaterial({ color: 0x3c4653, roughness: 0.7, metalness: 0 });
   const houseBodyGeometry = new THREE.BoxGeometry(1.7, 1.2, 1.5);
   const houseBodyMaterial = new THREE.MeshStandardMaterial({ color: 0xf7f3ea, roughness: 0.9, metalness: 0 });
   const roofGeometry = new THREE.ConeGeometry(1.05, 0.7, 4);
-  const roofMaterial = new THREE.MeshStandardMaterial({ color: 0xd9e4ee, roughness: 0.85, metalness: 0 });
+  const roofMaterial = new THREE.MeshStandardMaterial({ color: 0x5d6b7d, roughness: 0.85, metalness: 0 });
   const propGeometry = new THREE.BoxGeometry(0.35, 0.3, 0.35);
+  const rockGeometry = new THREE.DodecahedronGeometry(0.55, 0);
+  const rockMaterial = new THREE.MeshStandardMaterial({ color: 0x46515f, roughness: 0.8, metalness: 0 });
+  const postAccentGeometry = new THREE.CylinderGeometry(0.09, 0.12, 1.4, 6);
   // Soft contact shadow: a flat dark-tinted disc lying on the snow under
   // every tree cluster and house, so props sit ON the terrain instead of
   // floating above it (the sample's soft grounding shadows).
   const contactShadowGeometry = new THREE.CircleGeometry(1, 18);
   const contactShadowMaterial = new THREE.MeshBasicMaterial({
-    color: 0x8fa3b8,
+    color: 0x9aa0ad,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.30,
     depthWrite: false
   });
   function addContactShadow(x, z, radius) {
@@ -662,63 +674,78 @@ export function createCourse(THREE, options = {}) {
         // bank edge sways with centrelineAt), so no prop can land in water.
         const x = side * (fieldInner + 9.5 + column * 8.5 + xJitter);
 
-        if (roll < 0.42) {
-          // Dense white sphere tree cluster: 2-5 blobs huddled together on
-          // short trunks, varied sizes, sunk slightly into the snow — the
-          // sample's sphere-tree look. Radii are big enough to read as
-          // chunky cartoon trees at the sample framing.
-          const blobs = 2 + Math.floor(hash01(cellSeed + 3) * 4);
-          // One soft contact shadow spanning the cluster footprint.
-          addContactShadow(x, z + 0.4, 2.6 + hash01(cellSeed + 4) * 1.6);
+        if (roll < 0.60) {
+          // White sphere tree clusters (~60%): 2-4 upright trees, each a
+          // clearly visible dark trunk with a chunky sphere crown riding
+          // on top and a shaded under-lobe, so the silhouette reads as a
+          // TREE, not a cloud. Contact shadow grounds the whole cluster.
+          const blobs = 2 + Math.floor(hash01(cellSeed + 3) * 3);
+          addContactShadow(x, z + 0.4, 3.0 + hash01(cellSeed + 4) * 1.8);
           for (let blob = 0; blob < blobs; blob += 1) {
-            const radius = 1.1 + hash01(cellSeed + 10 + blob * 7) * 1.7;
-            const blobX = x + (hash01(cellSeed + 30 + blob * 3) - 0.5) * 4.2;
-            const blobZ = z + (hash01(cellSeed + 40 + blob * 5) - 0.5) * 4.2;
-            // Short trunk under every blob: the sample's trees are spheres
-            // on trunks, and the trunk grounds the sphere with a contact.
+            const radius = 1.3 + hash01(cellSeed + 10 + blob * 7) * 1.4;
+            // Blobs sit further apart so each sphere crown reads as its
+            // OWN tree instead of melting into one cloud-like mass.
+            const blobX = x + (hash01(cellSeed + 30 + blob * 3) - 0.5) * 6.0;
+            const blobZ = z + (hash01(cellSeed + 40 + blob * 5) - 0.5) * 6.0;
+            addContactShadow(blobX, blobZ + 0.3, radius * 1.15);
+            // Visible trunk: taller than before and darker, and the crown
+            // is offset off-axis so the trunk peeks out beside it from the
+            // top-down camera (a centred crown would hide the trunk).
+            const trunkHeight = 0.9 + radius * 0.5;
+            const leanA = hash01(cellSeed + 50 + blob * 11) * Math.PI * 2;
+            const lean = radius * 0.55;
             const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
-            trunk.position.set(blobX, 0.5, blobZ);
-            trunk.scale.set(1, 0.7 + radius * 0.35, 1);
+            trunk.position.set(blobX, 0.3 + trunkHeight * 0.5, blobZ);
+            trunk.scale.set(1, trunkHeight, 1);
             group.add(trunk);
-            const tree = new THREE.Mesh(
-              treeGeometry,
-              hash01(cellSeed + 20 + blob) < 0.5 ? treeMaterial : treeShadeMaterial
-            );
-            tree.position.set(blobX, 0.55 + radius * 0.62, blobZ);
-            tree.scale.setScalar(radius);
-            tree.castShadow = true;
-            group.add(tree);
+            // Shaded under-lobe: a slightly darker sphere peeking out from
+            // under the crown gives it a crisp, shaded bottom edge.
+            const under = new THREE.Mesh(treeGeometry, treeShadeMaterial);
+            under.position.set(blobX + Math.cos(leanA) * lean, 0.55 + radius * 0.62, blobZ + Math.sin(leanA) * lean);
+            under.scale.setScalar(radius * 0.96);
+            group.add(under);
+            const crown = new THREE.Mesh(treeGeometry, treeMaterial);
+            crown.position.set(blobX + Math.cos(leanA) * lean, 0.75 + radius * 0.72, blobZ + Math.sin(leanA) * lean);
+            crown.scale.setScalar(radius * 0.88);
+            crown.castShadow = true;
+            group.add(crown);
           }
-          // A tiny dark accent (trunk/base dot) on some clusters.
-          if (hash01(cellSeed + 5) < 0.35) {
-            const accent = new THREE.Mesh(propGeometry, darkAccentMaterial);
-            accent.position.set(x, 0.35, z + 0.8);
-            accent.scale.setScalar(0.5 + hash01(cellSeed + 6) * 0.5);
-            group.add(accent);
-          }
-        } else if (roll < 0.455) {
-          // Tiny house props, scattered.
+        } else if (roll < 0.75) {
+          // Tiny white houses (~15%): white box body, dark pitched roof,
+          // and a small dark door/window accent so they read at distance.
           const house = new THREE.Group();
           const body = new THREE.Mesh(houseBodyGeometry, houseBodyMaterial);
           body.position.y = 0.6;
           const roof = new THREE.Mesh(roofGeometry, roofMaterial);
           roof.position.y = 1.6;
           roof.rotation.y = Math.PI / 4;
-          house.add(body, roof);
+          const door = new THREE.Mesh(propGeometry, darkAccentMaterial);
+          door.scale.set(1.1, 2.2, 0.5);
+          door.position.set(0, 0.55, 0.76);
+          house.add(body, roof, door);
           house.position.set(x, 0.3, z);
           house.rotation.y = hash01(cellSeed + 7) * Math.PI;
-          addContactShadow(x, z, 1.6);
+          addContactShadow(x, z, 1.7);
           body.castShadow = true;
           roof.castShadow = true;
           group.add(house);
-        } else if (roll < 0.485) {
-          // Small dark-accented props: stumps, crates, marker dots.
-          const prop = new THREE.Mesh(propGeometry, darkAccentMaterial);
-          prop.position.set(x, 0.42, z);
-          addContactShadow(x, z, 0.7);
-          prop.scale.setScalar(0.6 + hash01(cellSeed + 8) * 0.9);
-          prop.rotation.y = hash01(cellSeed + 9) * Math.PI;
-          group.add(prop);
+        } else {
+          // Small dark accents (~25%): faceted rocks or slim marker posts.
+          if (hash01(cellSeed + 8) < 0.6) {
+            const rock = new THREE.Mesh(rockGeometry, rockMaterial);
+            rock.position.set(x, 0.42, z);
+            rock.scale.setScalar(1.1 + hash01(cellSeed + 9) * 1.3);
+            rock.rotation.y = hash01(cellSeed + 9) * Math.PI;
+            addContactShadow(x, z, 0.9);
+            rock.castShadow = true;
+            group.add(rock);
+          } else {
+            const post = new THREE.Mesh(postAccentGeometry, darkAccentMaterial);
+            post.position.set(x, 0.3 + 0.7, z);
+            post.rotation.z = (hash01(cellSeed + 9) - 0.5) * 0.25;
+            addContactShadow(x, z, 0.55);
+            group.add(post);
+          }
         }
       }
     }
@@ -848,6 +875,9 @@ export function createCourse(THREE, options = {}) {
       roofGeometry.dispose();
       roofMaterial.dispose();
       propGeometry.dispose();
+      rockGeometry.dispose();
+      rockMaterial.dispose();
+      postAccentGeometry.dispose();
       contactShadowGeometry.dispose();
       contactShadowMaterial.dispose();
       buoyBodyGeometry.dispose();
@@ -969,6 +999,7 @@ function createStubThree() {
     SphereGeometry: StubGeometry,
     ConeGeometry: StubGeometry,
     DodecahedronGeometry: StubGeometry,
+    TorusGeometry: StubGeometry,
     CylinderGeometry: StubGeometry,
     MeshStandardMaterial: StubMaterial,
     MeshBasicMaterial: StubMaterial
