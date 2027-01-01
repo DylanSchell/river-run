@@ -8,3 +8,12 @@ test/evidence/r3/captures/
 # Generated pose pages for headless capture (rebuilt by the runner via
 # test/qa-harness/r3-pages.py on every run)
 test/qa-harness/r3-pages/
+
+# R4 QA evidence: the frame captures under test/evidence/r4/captures are
+# COMMITTED (Dylan and the Chief of Staff view them directly); results.json
+# records their paths and byte sizes. Regenerate with:
+#   osascript -l JavaScript test/r4-evidence.run.js
+
+# R4 generated pose pages (rebuilt by the runner via
+# test/qa-harness/r4-pages.py on every run)
+test/qa-harness/r4-pages/
