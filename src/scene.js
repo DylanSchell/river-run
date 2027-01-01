@@ -24,12 +24,12 @@ export function createScene(THREE, options = {}) {
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 400);
 
-  // Sample-matched framing: the river reads as a ribbon roughly 40% of the
-  // frame width with snow banks filling both sides, and the boat reads as a
-  // small character against the landscape. Only the view height changes —
-  // course plan geometry and collision are untouched. (The camera pitch and
-  // the ship's fixed z were tuned in the previous iteration.)
-  const viewHeight = options.viewHeight ?? 52;
+  // Sample-matched framing: the sample's channel (24 m wide) reads as
+  // ~18% of a 680x380 frame, which pins the visible world width at ~133 m
+  // and the view height at ~75 m at this aspect. Only the view height
+  // changes — course plan geometry and collision are untouched. (The
+  // camera pitch and the ship's fixed z were tuned earlier.)
+  const viewHeight = options.viewHeight ?? 75;
   const followFactor = options.followFactor ?? 0.08;
 
   // Top-down rig: a pivot carries the camera so the look direction stays
@@ -63,7 +63,7 @@ export function createScene(THREE, options = {}) {
   const sun = new THREE.DirectionalLight(0xfff6e8, 2.6);
   sun.position.set(-30, 42, 18);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1024, 1024);
   // The shadow camera is anchored on the camera rig each frame so the
   // ortho shadow frustum always covers the visible window as the course
   // scrolls (the rig is the only thing that moves with the run).

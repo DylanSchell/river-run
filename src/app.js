@@ -78,9 +78,14 @@ export function start(options = {}) {
 
   const scoreStore = createScoreStoreImpl();
   const view = createSceneImpl(sceneTHREE, { canvas });
-  const water = createWaterImpl(sceneTHREE);
-  const ship = createShipImpl(sceneTHREE);
+  // The water ribbon follows the course plan's own centreline (visual only:
+  // the plan data and collision are untouched), so the painted channel
+  // always lines up with the scrolling channel the ship is clamped inside.
   const course = createCourseImpl(sceneTHREE);
+  const water = createWaterImpl(sceneTHREE, {
+    centrelineAt: (distance) => course.getPlan().centrelineAt(distance)
+  });
+  const ship = createShipImpl(sceneTHREE);
   const audio = createAudioImpl({ volume: 0.6 });
   const audioEvents = [];
   const keyState = Object.create(null);
@@ -369,7 +374,7 @@ export function start(options = {}) {
       + (keyState.ArrowRight || keyState.d || keyState.D ? 1 : 0);
     const speed = keyState.ArrowUp || keyState.w || keyState.W ? 1 : 0.65;
 
-    water.update(simulatedSeconds);
+    water.update(simulatedSeconds, distanceMeters);
     ship.update(simulatedSeconds, { speed, turn });
 
     if (state === GameState.Running) {

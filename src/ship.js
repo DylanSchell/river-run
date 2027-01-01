@@ -60,7 +60,11 @@ export function createShip(THREE, options = {}) {
     options.z ?? 4
   );
   group.position.copy(basePosition);
-  group.rotation.y = options.rotationY ?? 0;
+  // Bow up-screen: the hull silhouette is built with the bow toward +z and
+  // the top-down camera puts -z at the TOP of the frame, so the vessel
+  // rides a half-turn — bow (and face) toward the oncoming course, stern
+  // and wake trails streaming down-frame, exactly like the sample.
+  group.rotation.y = options.rotationY ?? Math.PI;
 
   // --- Materials ----------------------------------------------------------
   const hullMaterial = new THREE.MeshStandardMaterial({
@@ -260,10 +264,11 @@ export function createShip(THREE, options = {}) {
       uniform vec3 uFoamColor;
       varying vec2 vUv;
 
-      // Sample-matched wake: two crisp narrow white trailing lines behind
-      // the boat, near-parallel with a slight aft spread, fading gently
-      // downstream. Fully analytic (no hash noise) so it renders identically
-      // on every GPU and can never fill the quad as a translucent rectangle.
+      // Sample-matched wake: TWO crisp white trails streaming from the
+      // STERN down-frame, near-parallel with a slight aft flare, fading
+      // gently downstream. Fully analytic (no hash noise) so it renders
+      // identically on every GPU and can never fill the quad as a
+      // translucent rectangle.
       void main() {
         // Map uv to plane-local coordinates: u in [-1.7, 1.7] across the
         // quad, v along the trail with 0 at the stern end and 1 at the far
@@ -271,39 +276,45 @@ export function createShip(THREE, options = {}) {
         float u = (vUv.x - 0.5) * 3.4;
         float v = 1.0 - vUv.y;
 
-        // Two trail lines: clearly separated near-parallel lines with only
-        // a slight aft spread, so the pair reads as two distinct trails.
-        float spread = 0.42 + v * 0.18;
+        // Two trail lines: clearly separated near-parallel lines with a
+        // slight aft spread, so the pair reads as two distinct trails.
+        float spread = 0.42 + v * 0.34;
 
-        // Thin crisp line: narrow half-width with a hard-edged falloff.
-        float halfWidth = 0.055 + v * 0.015;
+        // Crisp band: each trail is a bold white ribbon (~0.24 wide near
+        // the stern, flaring slightly aft) with hard-ish edges, like the
+        // sample's painted wake lines.
+        float halfWidth = 0.15 + v * 0.03;
         float distL = abs(u + spread);
         float distR = abs(u - spread);
         float line = smoothstep(halfWidth, halfWidth * 0.45, min(distL, distR));
 
-        // Tiny churn where the lines meet the stern.
-        float churn = smoothstep(0.30, 0.10, length(vec2(u * 0.9, (v - 0.02) * 3.0)));
+        // Churn where the trails meet the stern: a small white wedge tying
+        // both lines to the hull, like the sample.
+        float churn = smoothstep(0.34, 0.10, length(vec2(u * 1.4, (v - 0.015) * 4.0)));
 
-        // Fade the trail out downstream and at the quad borders.
-        float fade = smoothstep(1.0, 0.25, v);
+        // Fade the trails out only near the far end of the quad so they
+        // stay crisp along most of their length.
+        float fade = smoothstep(1.0, 0.45, v);
         float border = smoothstep(0.0, 0.05, vUv.x) * smoothstep(1.0, 0.95, vUv.x)
                      * smoothstep(0.0, 0.02, vUv.y) * smoothstep(1.0, 0.98, vUv.y);
 
-        float alpha = max(line * 0.95, churn * 0.5) * fade * border;
+        float alpha = clamp(max(line, churn * 0.9), 0.0, 1.0) * 0.97 * fade * border;
         if (alpha < 0.01) discard;
         gl_FragColor = vec4(uFoamColor, alpha);
       }
     `
   });
 
-  const wakeGeometry = new THREE.PlaneGeometry(3.4, 11.0, 1, 1);
+  const wakeGeometry = new THREE.PlaneGeometry(3.4, 24.0, 1, 1);
   const wake = new THREE.Mesh(wakeGeometry, foamMaterial);
   // The face/cheeks sit on the +z half of the deck, so +z is the boat's
   // forward (bow-up-screen) direction; the stern is at -z. With
   // rotation.x = -90deg the plane's uv.y=0 edge (shader v=1: far, faded end
   // of the trail) maps to -z and uv.y=1 (shader v=0: stern churn) maps to
   // +z... capture-verified: this orientation anchors the churn at the
-  // stern and streams the trails down-screen behind the boat.
+  // stern and streams the trails down-screen behind the boat. The quad is
+  // long (24 m) so the twin trails reach the bottom of frame like the
+  // sample; the world-space length is driven by wake.scale.z in update().
   wake.rotation.x = -Math.PI / 2;
   wake.position.set(0, 0.05, -8.4);
   wake.renderOrder = 2;
@@ -428,8 +439,10 @@ export function createShip(THREE, options = {}) {
       group.position.y = basePosition.y + bob;
 
       // Steering response: bank into the turn, yaw, and lift the bow.
-      const heel = -smoothTurn * (0.16 + motion * 0.22);
-      const yaw = (options.rotationY ?? 0) + smoothTurn * (0.12 + motion * 0.3);
+      // The vessel rides a half-turn base (bow up-screen), so the turn
+      // contributions are negated to keep the lean direction correct.
+      const heel = smoothTurn * (0.16 + motion * 0.22);
+      const yaw = (options.rotationY ?? Math.PI) - smoothTurn * (0.12 + motion * 0.3);
       const pitch = smoothSpeed * 0.05 + Math.sin(t * 1.7) * 0.015;
       group.rotation.z = heel;
       group.rotation.y = yaw;
@@ -439,12 +452,14 @@ export function createShip(THREE, options = {}) {
       const flagWave = Math.sin(t * (6 + motion * 6)) * (0.1 + motion * 0.16);
       flag.rotation.y = flagWave;
 
-      // Wake trail: longer and more opaque at speed.
+      // Wake trail: longer and more opaque at speed. The plane is 24 m
+      // long; scaling z drives how far the twin trails stream down-frame
+      // (they should reach the bottom of the frame like the sample).
       foamMaterial.uniforms.uTime.value = t;
       bowFoamMaterial.uniforms.uTime.value = t;
-      const wakeScaleZ = 0.75 + motion * 0.7;
+      const wakeScaleZ = 0.9 + motion * 0.5;
       wake.scale.set(0.9 + motion * 0.3, wakeScaleZ, 1);
-      wake.position.z = -3.4 - 5.5 * wakeScaleZ;
+      wake.position.z = -3.2 - 12.0 * wakeScaleZ;
       bowFoam.scale.setScalar(0.75 + motion * 0.8);
 
       // Stern rings spawn periodically and drift aft while expanding.
