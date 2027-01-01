@@ -108,12 +108,18 @@ export function start(options = {}) {
   // visual channel (plan half-width + 4 m) fully contains the collision band.
   const visualCentreAt = (distance) => {
     const bendPhase = 0.9;
+    // The plan's own bend, gained 1.6x, PLUS a clamped meander swell. The
+    // clamp keeps |visualCentre - planCentre| <= 3.96 + 9 = 12.96 m so the
+    // painted ribbon (plan half-width + 14 m) FULLY CONTAINS the collision
+    // band at every distance: worst-case buoy/hull offset 12 + 12.96 =
+    // 24.96 <= 26 m.
     const base = defaultCentrelineAt(Math.max(0, distance)) * 1.6;
     const swell = Math.sin((distance / 175) * Math.PI * 2 + bendPhase * 1.31);
     const slowSwell = Math.sin((distance / (175 * 2.6)) * Math.PI * 2 + bendPhase * 0.7);
-    return base + swell * 11 + slowSwell * 4.2;
+    const meander = Math.max(-9, Math.min(9, swell * 11 + slowSwell * 4.2));
+    return base + meander;
   };
-  const visualChannelHalfWidthMeters = 12 + 7;
+  const visualChannelHalfWidthMeters = 12 + 14;
   const course = createCourseImpl(sceneTHREE, {
     visualCentrelineAt: visualCentreAt,
     visualChannelHalfWidthMeters
@@ -121,6 +127,7 @@ export function start(options = {}) {
   const water = createWaterImpl(sceneTHREE, {
     centrelineAt: (distance) => course.getPlan().centrelineAt(distance),
     planHalfWidthMeters: course.getPlan().channelHalfWidthMeters,
+    visualCentreAt,
     visualChannelHalfWidthMeters
   });
   const ship = createShipImpl(sceneTHREE);

@@ -517,11 +517,12 @@ export function createCourse(THREE, options = {}) {
         const base = plan.centrelineAt(Math.max(0, distance)) * 1.6;
         const swell = Math.sin((distance / 175) * Math.PI * 2 + bendPhase * 1.31);
         const slowSwell = Math.sin((distance / (175 * 2.6)) * Math.PI * 2 + bendPhase * 0.7);
-        return base + swell * 11 + slowSwell * 4.2;
+        const meander = Math.max(-9, Math.min(9, swell * 11 + slowSwell * 4.2));
+        return base + meander;
       };
   const visualHalfWidth = Number.isFinite(options.visualChannelHalfWidthMeters)
     ? options.visualChannelHalfWidthMeters
-    : plan.channelHalfWidthMeters + 7;
+    : plan.channelHalfWidthMeters + 14;
   // Inner edge = the painted waterline + a 1.2 m snow overlap under the
   // foam strip, so no water edge is ever exposed raw.
   const fieldInner = visualHalfWidth + 1.2;

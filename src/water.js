@@ -155,7 +155,7 @@ export function createWater(THREE, options = {}) {
   const planHalfWidth = Number.isFinite(options.planHalfWidthMeters) ? options.planHalfWidthMeters : halfWidth;
   const visualHalfWidth = Math.max(
     halfWidth + 4,
-    options.visualChannelHalfWidthMeters ?? planHalfWidth + 7
+    options.visualChannelHalfWidthMeters ?? planHalfWidth + 14
   );
 
   const group = new THREE.Group();
@@ -196,12 +196,17 @@ export function createWater(THREE, options = {}) {
   const swingGain = options.swingGain ?? 1.6;
   const swellAmplitude = options.swellAmplitudeMeters ?? 11;
   const swellWavelength = options.swellWavelengthMeters ?? 175;
-  function visualCentreAt(distance) {
-    const base = centreAt(distance) * swingGain;
-    const swell = Math.sin((distance / swellWavelength) * Math.PI * 2 + bendPhase * 1.31);
-    const slowSwell = Math.sin((distance / (swellWavelength * 2.6)) * Math.PI * 2 + bendPhase * 0.7);
-    return base + swell * swellAmplitude + slowSwell * swellAmplitude * 0.38;
-  }
+  // The app injects its own visualCentreAt so the ribbon and the banks are
+  // guaranteed to share the exact same line; the fallback below matches it.
+  const visualCentreAt = typeof options.visualCentreAt === 'function'
+    ? options.visualCentreAt
+    : (distance) => {
+        const base = centreAt(distance) * swingGain;
+        const swell = Math.sin((distance / swellWavelength) * Math.PI * 2 + bendPhase * 1.31);
+        const slowSwell = Math.sin((distance / (swellWavelength * 2.6)) * Math.PI * 2 + bendPhase * 0.7);
+        const meander = Math.max(-9, Math.min(9, swell * swellAmplitude + slowSwell * swellAmplitude * 0.38));
+        return base + meander;
+      };
 
   // --- Curved river ribbon ---------------------------------------------------
   // Rebuilt every frame over the visible course window. Station 0 is well
